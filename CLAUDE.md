@@ -1,39 +1,7 @@
-# CLAUDE.md
+# Development instructions
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+ChangeTheWorld is a Java 21 / Maven / Montoya 2026.7 Burp extension. `pom.xml` is the sole active build. Run `mvn test` or `mvn clean verify`; load `target/ChangeTheWorld-0.1.0.jar`.
 
-This is a Burp Suite Extension template project using the Montoya API (currently a minimal starter project).
+Entry point: `src/main/java/Extension.java`. Implementation: `src/main/java/changetheworld/`. Follow README, docs/ARCHITECTURE.md and docs/DEVELOPMENT.md. Preserve Proxy-only scope, immutable snapshots, bounded I/O and original-response fail-open behavior. No listeners, local redirects, additional outbound requests, global preferences for project data, arbitrary scripts or legacy APIs. Do not perform application disk I/O on Swing's EDT. Unload must stop resources.
 
-## Architecture
-
-- **Main Entry Point**: `src/main/java/Extension.java` - implements `BurpExtension` interface
-- **Build System**: Gradle with Kotlin DSL, Java 21 compatibility
-- **Dependencies**: Montoya API 2025.10 (compile-only), no runtime dependencies
-- **Extension Pattern**: Single-class extension that initializes through `initialize(MontoyaApi montoyaApi)` method
-
-## Key Development Commands
-
-```bash
-./gradlew build    # Build and test the extension
-./gradlew jar      # Create the extension JAR file
-./gradlew clean    # Clean build artifacts
-```
-
-The built JAR file will be in `build/libs/` and can be loaded directly into Burp Suite.
-
-## Extension Loading in Burp
-
-1. Build the JAR using `./gradlew jar`
-2. In Burp: Extensions > Installed > Add > Select the JAR file
-3. For quick reloading during development: Ctrl/⌘ + click the Loaded checkbox
-
-## Documentation Structure
-
-- See @docs/bapp-store-requirements.md for BApp Store submission requirements
-- See @docs/montoya-api-examples.md for code patterns and extension structure  
-- See @docs/development-best-practices.md for development guidelines
-- See @docs/resources.md for external documentation and links
-
-## Current State
-
-This is a template project with minimal functionality. The main extension class currently only sets the extension name to "My Extension" and contains a TODO for actual implementation.
+Verify API signatures against the actual Montoya artifact and official documentation. Starter documentation under docs/resources.md and docs/bapp-store-requirements.md remains useful context. The original Gradle starter is preserved in Git; the user explicitly requested Maven.

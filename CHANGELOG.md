@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.1.0 — 2026-11-16
+
+- Initial ChangeTheWorld release using Java 21, Maven and Montoya 2026.7.
+- Proxy response overrides applied once through the native to-be-sent callback, with original upstream routing preserved.
+- Ordered exact/regex rules; global and per-rule enable switches; add/edit/delete/duplicate/reorder controls.
+- Inline UTF-8, live local/binary file and validated raw HTTP response replacements.
+- Traffic context menu drafts and bounded decoded response-body export linked to Local File rules.
+- Swing management tab, native raw response editor, Save/Discard, bounded diagnostics and successful hit counts.
+- Response header normalization, conservative HEAD/special-status policy and optional scoped cache disabling.
+- Versioned project JSON persistence/import/export with memory/temporary-project fallback.
+- Automated core/adapter/Swing tests and explicit pending manual browser/proxy integration checklist.
+
+The original request still reaches upstream. This release does not provide an offline mock server, other-tool interception or Brotli export decoding. Real Burp/SOCKS/upstream-proxy integration has not yet been manually verified.

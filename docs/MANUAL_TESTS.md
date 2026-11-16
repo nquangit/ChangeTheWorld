@@ -1,0 +1,39 @@
+# Manual integration checklist
+
+**Status: NOT RUN.** No live Burp/browser integration session was available during implementation. Automated mocks are not substitutes for these checks. Use only localhost or explicitly authorized test applications. A local test application may listen as the upstream target; the extension must not create a mock listener or require an extra Burp listener.
+
+Record Burp edition/version, JVM/OS, browser/version, target, HTTP protocol, proxy configuration, date and evidence for each result. Never include credentials/cookies/body captures in Git.
+
+| Check | Procedure and expected result | Status |
+|---|---|---|
+| Installation | Load shaded JAR; tab/menu appear; no initialization errors | Pending |
+| Embedded browser | Create inline rule from History; save, reload; edited body and hit counter agree | Pending |
+| External Chromium | Use existing Burp Proxy; repeat inline and file overrides | Pending |
+| HTTP | Exact HTTP rule modifies only the selected scheme/host/port/method/path | Pending |
+| HTTPS | Repeat over authorized TLS endpoint; normal Burp CA setup only | Pending |
+| HTTP/1.1 | Inspect full, compressed and binary responses; length/framing/headers correct | Pending |
+| HTTP/2 | Repeat via an HTTP/2-capable endpoint; no protocol errors | Pending |
+| SOCKS disabled | Overrides work with ordinary routing and no extra listener | Pending |
+| SOCKS enabled | Enable already-authorized SOCKS routing in Burp; overrides work and request follows existing routing | Pending |
+| Upstream HTTP proxy | Repeat using existing authorized upstream proxy; extension changes no routing | Pending |
+| External JavaScript editor | Export selected JS body, Save rule, edit file twice and reload twice; each new body is served | Pending |
+| Binary file | Override an authorized image/resource; compare exact received bytes | Pending |
+| Compression | Replace gzip/br upstream response; replacement is plain and Content-Encoding/Transfer-Encoding are absent | Pending |
+| Compressed export | gzip/zlib deflate export becomes source bytes; br export refuses safely with explanation | Pending |
+| Rule priority | Two matching rules; first enabled wins; moving/toggling changes outcome | Pending |
+| Queries and scope | Query toggle, regex full matches, method/port mismatch; unrelated host remains unchanged | Pending |
+| Fail-open | Delete/chmod/oversize selected file; original response returned and error shown; no second rule applied | Pending |
+| Status policy | HEAD and original 1xx/204/205/206/304 unchanged, diagnostic skip; normal 200 raw override supports an empty 204 without length | Pending |
+| Cache setting | Only matching no-cache rule removes conditional/range headers; cookies/Authorization preserved | Pending |
+| Security headers | Inline/File retains CSP/Set-Cookie; no automatic unrelated security header removal | Pending |
+| Other tools | Matching request sent from Repeater/Intruder/Scanner remains untouched | Pending |
+| Save/Discard | New draft inactive until Save; Discard/selection prompt work; raw editor validates input | Pending |
+| Reload | Save rules/global state/order; unload/reload; project configuration restored | Pending |
+| Reopen project | Restart Burp and reopen file project; restore configuration and file links | Pending |
+| Project isolation | Open another project; prior project's rules absent | Pending |
+| Temporary project | Export JSON; restart/new temporary project; import restores rules after confirmation | Pending |
+| Import robustness | Malformed/future schema/duplicate IDs rejected; existing rules retained | Pending |
+| Concurrency | Parallel browser requests with file edits; no corrupted bodies/shared mutable state | Pending |
+| Unload | No remaining timer/worker/listener; no later override; latest save restored on reload | Pending |
+
+For routing tests, inspect OS listeners before and after loading the extension. No additional extension-owned listener should appear. Confirm Burp upstream/SOCKS settings are unchanged. Any failure must include a sanitized reproduction and real observed result, not an inferred pass.

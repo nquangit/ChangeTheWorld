@@ -1,104 +1,93 @@
-# Extension Template Project
+# ChangeTheWorld 0.1.0
 
-This project was created by PortSwigger to help you quickly start developing extensions in Java.
+A Java 21 Burp Suite extension for replacing **Proxy response bodies** with inline UTF-8 text, current local file bytes or a complete raw HTTP response. Built with **Maven** and Montoya **2026.7**.
 
-## Contents
-* [Before you start](#before-you-start)
-* [Writing your extension](#writing-your-extension)
-* [Building your extension](#building-your-extension)
-* [Loading the JAR file into Burp](#loading-the-jar-file-into-burp)
-* [Sharing your extension](#sharing-your-extension)
+No local mock server, extra listening port, request tunneling or extra outbound request is used. Burp's SOCKS/upstream configuration is untouched. **The original request still reaches the upstream server**; this is a response override tool, not an offline mock server. Repeater, Intruder, Scanner and extension-generated HTTP traffic are outside the handler's scope.
 
+## Build and install
 
-## Before you start
+Requirements: JDK 21+, Maven 3.9+, network access to Maven Central for the first build; Burp with support for the Montoya 2026.7 API and Java 21. Compatibility in a running Burp instance remains to be manually verified.
 
-Before you begin development, make sure that your project's JDK is set to version "21".
+```sh
+mvn clean verify
+```
 
+Load **`target/ChangeTheWorld-0.1.0.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.1.0.jar`. Montoya is a `provided` dependency and is excluded from the distributable. The only runtime library is Gson, bundled in a private relocated package.
 
-## Writing your extension
+The starter used Gradle. It was deliberately migrated to Maven at the user's request; the original starter is preserved in the first Git commit.
 
-To begin development, open the [Extension.java](src/main/java/Extension.java) file. It includes an example of setting your extension's name, which you can customize with your own logic.
+## Rules and matching
 
-The template contains the following components for building your extension:
+Open the **ChangeTheWorld** tab. Add a rule, edit the right-hand form and click **Save**. **Discard** restores the saved rule (or resets a new draft). Changing the selection prompts before discarding edits. Duplicates are new drafts until saved. Delete, enable/disable and move rules with the toolbar. Global enable and debug settings apply immediately.
 
-* The `initialize` method. This is the entry point for your extension. It is called when the extension is loaded and receives a [montoyaApi](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/MontoyaApi.html) argument, which provides access to all Montoya API features.
-* The `Extension` class. This implements the BurpExtension interface, so your extension is recognized and loaded by Burp.
+The table shows enabled state, name, host/port, method, path, override type and successful hit count. The first enabled matching rule wins. If that rule fails, the original response is returned; later rules are not tried.
 
-#### Related resources
+- Protocol, destination port and HTTP method always match exactly. Method is normalized to uppercase.
+- **EXACT**: case-insensitive host, case-sensitive full path. No implicit wildcards.
+- **REGEX**: Java regex on **host and path only**, using full `matches()` semantics; host is case-insensitive. Protocol/port/method still match exactly. Patterns compile when configuration is saved/restored, never per response.
+- **Match query string** compares the full path and query, including order and encoding. When off, the incoming query is ignored; exact rule paths also drop their query when saved. No URL decoding or query sorting occurs.
+- Traffic-created rules default to the original protocol, exact hostname, port, method, complete path/query, and cache disabling. Review before Save; no rule is activated just by opening a draft.
+- Regex is trusted user configuration. Java regex has no execution timeout: avoid nested backtracking expressions. Match input is limited to 16 KiB paths and 1 KiB hosts.
 
-* For more information on Montoya API features, see the [JavaDoc](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/MontoyaApi.html).
-* To explore example extensions, visit our [GitHub repository](https://github.com/PortSwigger/burp-extensions-montoya-api-examples).
-* For more information on creating extensions, see our [documentation](https://portswigger.net/burp/documentation/desktop/extend-burp/extensions/creating).
-* For a beginner tutorial, see [Writing your first extension](https://portswigger.net/burp/documentation/desktop/extend-burp/extensions/creating/first-extension).
-* If you have any questions or need help from the community, join our [Discord channel](https://discord.com/channels/1159124119074381945/1164175825474686996).
+## Override types
 
-### Vibe Coding Your Extension with AI
+**Inline Body**: enter UTF-8 text. Original status, applicable headers, cookies and security headers are retained. Existing declared charset parameters are normalized to UTF-8. Blank Content-Type preserves the original media type; a value explicitly overrides it.
 
-You can use an LLM to help you write your extension. To support this, we've included a [`CLAUDE.md`](./CLAUDE.md) file and supporting [documentation](./docs) that provide essential context for the model.
+**Local File**: choose an absolute file path with Browse. File bytes are read afresh on every hit, including binary content. External editor saves therefore affect subsequent responses without recreating the rule. Content-Type is preserved unless explicitly supplied; choose a charset consistent with your file. Missing, unreadable, non-regular or oversized files fail safely. No file contents are executed, watched or served by a local listener.
 
-#### Vibe Coding with Claude Code
+**Raw HTTP Response**: use Burp's native HTTP response editor. Enter a status line, headers, blank line and UTF-8 body. Example:
 
-To use this file with Claude Code:
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
 
-1. Open a terminal and navigate to the `ExtensionTemplateProject` folder.
-2. Run Claude Code using the following command: `claude`.
-3. Prompt Claude to create some code for your extension.
+{"featureEnabled":true}
+```
 
-Claude should automatically read the contents of the `ExtensionTemplateProject` folder, including the `CLAUDE.md` file, then create draft code for you to review. If you think it hasn't read the `CLAUDE.md` file, directly prompt it to do so before continuing.
+Malformed headers/status, compressed or chunked raw bodies, raw 1xx/206/304 and raw Content-Range are rejected. Use Local File for binary content. Raw headers intentionally replace the original header set, so include any cookies/security headers you want to retain. Content-Length is normalized. The original transport HTTP version is retained by Montoya; the raw status line does not change the negotiated protocol.
 
-#### Vibe Coding with Other LLMs
+## JavaScript workflow
 
-If you're using an LLM other than Claude Code, prompt the LLM to read the `CLAUDE.md` file and supporting documentation from the `docs` folder, or provide their contents as part of your context window.
+1. Browse an authorized application through Burp and locate its JavaScript response in **Proxy → HTTP history**.
+2. Right-click → **ChangeTheWorld → Export Body and Create Local File Override…**.
+3. Select a file such as `/absolute/path/testing/app.js`. Confirm writing the file. The extension opens a narrowly scoped Local File draft in its tab; review and **Save**.
+4. Modify that file with your external editor and save it.
+5. Reload the page. Check the ChangeTheWorld activity panel and increasing hit count. In browser DevTools → Network, inspect the received JavaScript and verify the edited bytes. Add an innocuous unique comment such as `/* CTW local edit */` to make comparison easy.
+6. Edit/save/reload again: the next matching response reads the new file bytes.
 
----
+The **Create Override** context action instead seeds an Inline Body draft from the response and prepares its raw-response editor with the original status/headers and decoded text. Select another override type before saving. For original special statuses, the raw draft starts as a full 200 response. A selection without a response produces an empty draft. Multiple selections use the first message.
 
-## Building your extension
+Body export supports identity, gzip and zlib-wrapped deflate, with a decompression size limit. Brotli (`br`), stacked encodings and raw-deflate exports are unsupported: capture an uncompressed response or choose an existing local file. Existing Local File and Inline Body overrides can still replace compressed upstream responses without decompressing them. Inline capture requires valid UTF-8; binary/non-UTF-8 content should use the file workflow. A selected file may be written even if the subsequent draft is discarded.
 
-When you're ready to test and use your extension, follow these steps to build a JAR file and load it into Burp.
+## HTTP correctness and cache policy
 
-### Building the JAR file
+- Every replacement is uncompressed and unchunked. Stale Content-Length, Content-Encoding, Transfer-Encoding, Trailer, range metadata, validators, digests and Age are removed. Hop-by-hop headers, including Connection-nominated fields, are removed. A single Content-Length reflects the replacement byte count (omitted for raw 204).
+- Original **HEAD, 1xx, 204, 205, 206 and 304** responses pass through unchanged and produce an activity entry explaining the skip. This applies to all override types, even a raw 200 override. Raw 204/205 are allowed only with an empty body when the original status is otherwise eligible.
+- Optional per-rule **Disable cache** emits `Cache-Control: no-store, no-cache, must-revalidate`, `Pragma: no-cache`, `Expires: 0`. Only requests explicitly matching the first winning rule with this option lose If-None-Match, If-Modified-Since, If-Range and Range, and receive no-cache request headers. HEAD is untouched. Other request headers, including Authorization and Cookie, are preserved.
+- Browser memory/disk caches and service workers can avoid network traffic entirely. Disable the browser cache or bypass the service worker while testing. Cache disabling cannot alter requests which never reach Burp.
+- Burp handles HTTP/1.1 and HTTP/2 framing. Overrides occur only in `handleResponseToBeSent`; `handleResponseReceived` passes through. This avoids processing the same response at both lifecycle stages.
 
-To build the JAR file, run the following command in the root directory of this project:
+## Persistence, backup and diagnostics
 
-* For UNIX-based systems: `./gradlew jar`
-* For Windows systems: `gradlew jar`
+Rules, order, file paths, content, engine state and debug state are saved through `api.persistence().extensionData()` under a versioned schema. Project rules never use global preferences. Hit counts/activity are session-only.
 
-If successful, the JAR file is saved to `<project_root_directory>/build/libs/<project_name>.jar`. If the build fails, errors are shown in the console. By default, the project name is `extension-template-project`. You can change this in the [settings.gradle.kts](./settings.gradle.kts) file.
+With a Burp project file, configuration belongs to that project. Without one, Montoya stores it in memory; use **Export JSON** before exiting Burp and **Import JSON** to restore. If native persistence is unavailable or a write fails, the live configuration remains in memory with a diagnostic warning. A malformed/future saved schema disables the engine and retains the stored data until an explicit save. Imports validate all rules before replacing configuration, and require confirmation. Exported content and file paths can be sensitive: choose an appropriate backup location.
 
+The activity panel retains 300 events. Matched events include timestamp, rule ID/name, method, URL with query values redacted, type and success/failure. No bodies, request authorization headers or cookies are logged. Paths and user-entered rule names remain visible. Hits count successful replacements. Debug adds configuration activation information.
 
-## Loading the JAR file into Burp
+Limits: 16 MiB replacement/decoded body, 64 KiB raw header section, 500 rules and approximately 32 MiB serialized configuration (with conservative overhead allowance). Four response replacements can run concurrently; excess matching responses fail open and are logged. A single bounded background queue handles project/file import/export. Disk reads for overrides run in Proxy callback threads; slow disks can delay those matching responses. Application file reads/writes never run on Swing's EDT; standard Swing file choosers handle their own filesystem browsing.
 
-To load the JAR file into Burp:
+## Validation and development
 
-1. In Burp, go to **Extensions > Installed**.
-2. Click **Add**.
-3. Under **Extension details**, click **Select file**.
-4. Select the JAR file you just built, then click **Open**.
-5. [Optional] Under **Standard output** and **Standard error**, choose where to save output and error messages.
-6. Click **Next**. The extension is loaded into Burp.
-7. Review any messages displayed in the **Output** and **Errors** tabs.
-8. Click **Close**.
+```sh
+mvn test
+mvn clean verify
+```
 
-Your extension is loaded and listed in the **Burp extensions** table. You can test its behavior and make changes to the code as necessary.
+Tests run without Burp. They exercise matching, file updates/binary/unreadable cases, response normalization, persistence and concurrency, plus Montoya adapter behavior using test-only mocks and Swing draft/save behavior on the EDT. These do not prove real Burp or browser interoperability.
 
-### Reloading the JAR file in Burp
-
-If you make changes to the code, you must rebuild the JAR file and reload your extension in Burp for the changes to take effect.
-
-To rebuild the JAR file, follow the steps for [building the JAR file](#building-the-jar-file).
-
-To quickly reload your extension in Burp:
-
-1. In Burp, go to **Extensions > Installed**.
-2. Hold `Ctrl` or `⌘`, and select the **Loaded** checkbox next to your extension.
-
----
-
-## Sharing your extension
-
-Once you've built your extension, we'd love to see what you've created!
-
-Share your extension on our [PortSwigger Discord](https://discord.com/channels/1159124119074381945/1164175825474686996) #extensions channel to get feedback, showcase your work, and connect with other developers.
-Then take it to the next level by submitting your extension to the BApp store, making it available to the community of 80,000+ users worldwide.
-
-For guidance on the submission process, see [Submitting extensions to the BApp store](https://portswigger.net/burp/documentation/desktop/extend-burp/extensions/creating/bapp-store-submitting-extensions).
+- [Architecture and API verification](docs/ARCHITECTURE.md)
+- [Development instructions](docs/DEVELOPMENT.md)
+- [Automated test results](docs/TEST_RESULTS.md)
+- [Manual integration checklist — pending](docs/MANUAL_TESTS.md)
+- [Changelog](CHANGELOG.md)
