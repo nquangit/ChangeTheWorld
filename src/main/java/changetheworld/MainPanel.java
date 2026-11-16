@@ -62,7 +62,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     raw = work.api.userInterface().createHttpResponseEditor();
     sourceEditor = new CodeEditor(work.api.userInterface().currentEditorFont());
     inline = sourceEditor.textArea();
-    table = new JTable(model);
+    table = new RuleTable(model);
     table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     table.setAutoCreateRowSorter(false);
     table.setRowHeight(88);
@@ -437,7 +437,50 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     repaint();
   }
 
-  private final class RuleCell extends JPanel implements javax.swing.table.TableCellRenderer {
+  /** Burp may apply single-line table defaults after this panel has been constructed. */
+  static final class RuleTable extends JTable {
+    RuleTable(javax.swing.table.TableModel model) {
+      super(model);
+    }
+
+    private int minimumRuleHeight() {
+      Font font = getFont();
+      if (font == null) font = UIManager.getFont("Table.font");
+      if (font == null) font = new Font(Font.DIALOG, Font.PLAIN, 12);
+      int lineHeight =
+          Math.max(
+              getFontMetrics(font).getHeight(),
+              getFontMetrics(font.deriveFont(Font.BOLD)).getHeight());
+      Font metadata = font.deriveFont((float) Math.max(11, font.getSize() - 1));
+      lineHeight = Math.max(lineHeight, getFontMetrics(metadata).getHeight());
+      // Four lines, three layout gaps, vertical padding, and the table row margin.
+      return Math.max(88, 4 * lineHeight + 3 + 12 + getRowMargin());
+    }
+
+    @Override
+    public void setRowHeight(int height) {
+      super.setRowHeight(Math.max(height, minimumRuleHeight()));
+    }
+
+    @Override
+    public void setRowHeight(int row, int height) {
+      super.setRowHeight(row, Math.max(height, minimumRuleHeight()));
+    }
+
+    @Override
+    public void setFont(Font font) {
+      super.setFont(font);
+      super.setRowHeight(minimumRuleHeight());
+    }
+
+    @Override
+    public void setRowMargin(int margin) {
+      super.setRowMargin(margin);
+      super.setRowHeight(Math.max(getRowHeight(), minimumRuleHeight()));
+    }
+  }
+
+  static final class RuleCell extends JPanel implements javax.swing.table.TableCellRenderer {
     private final JLabel title = new JLabel(),
         target = new JLabel(),
         requestPath = new JLabel(),
@@ -450,14 +493,17 @@ public final class MainPanel extends JPanel implements AutoCloseable {
         l.putClientProperty("html.disable", Boolean.TRUE);
         add(l);
       }
-      title.setFont(title.getFont().deriveFont(Font.BOLD));
-      kind.setFont(kind.getFont().deriveFont(11f));
     }
 
     @Override
     public Component getTableCellRendererComponent(
         JTable table, Object value, boolean selected, boolean focus, int row, int column) {
       Rule r = (Rule) value;
+      Font font = table.getFont();
+      title.setFont(font.deriveFont(Font.BOLD));
+      target.setFont(font);
+      requestPath.setFont(font);
+      kind.setFont(font.deriveFont((float) Math.max(11, font.getSize() - 1)));
       Color bg = selected ? table.getSelectionBackground() : table.getBackground(),
           fg = selected ? table.getSelectionForeground() : table.getForeground();
       Color secondary = selected ? fg : UIManager.getColor("Label.disabledForeground");

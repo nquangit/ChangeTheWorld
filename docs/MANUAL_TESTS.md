@@ -27,6 +27,7 @@ Record Burp edition/version, JVM/OS, browser/version, target, HTTP protocol, pro
 | Cache setting | Only matching no-cache rule removes conditional/range headers; cookies/Authorization preserved | Pending |
 | Security headers | Inline/File retains CSP/Set-Cookie; no automatic unrelated security header removal | Pending |
 | Other tools | Matching request sent from Repeater/Intruder/Scanner remains untouched | Pending |
+| Rule rendering after theme | Load/reload extension; switch Burp light/dark themes and enlarge the UI font; all four rule lines stay separated and readable | Pending |
 | Source workspace | Verify compact rules, Response/Match tabs, drawer controls and Focus restore on Burp light/dark themes and a narrow window | Pending |
 | Inline code editing | Confirm line numbers, JS/JSON/HTML/CSS colors, fold, current-line/bracket highlights, Ctrl+F/H, regex groups, Replace all, undo and Ctrl+S | Pending |
 | Save/Discard | New draft inactive until Save; Discard/selection prompt work; raw editor validates input | Pending |

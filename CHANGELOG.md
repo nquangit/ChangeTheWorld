@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2 — 2026-11-16
+
+- Fixed overlapping/clipped rule text after Burp applies single-line table theme defaults.
+- Enforced a font-aware minimum row height for all four rule lines, including per-row theme overrides and font/row-margin changes.
+- Rule renderers now follow the table's current font, including larger UI fonts.
+- Added regression coverage that first reproduced the clipping, then verified row sizing after theme resets, UI refresh and font scaling.
+
 ## 0.1.1 — 2026-11-16
 
 - Redesigned the workspace around Response and Match & options tabs, reclaiming code editing height.

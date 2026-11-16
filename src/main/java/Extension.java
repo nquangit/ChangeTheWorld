@@ -15,6 +15,6 @@ public class Extension implements BurpExtension {
     workspace.start();
     api.logging()
         .logToOutput(
-            "ChangeTheWorld 0.1.1 loaded — Proxy responses only; upstream requests still occur.");
+            "ChangeTheWorld 0.1.2 loaded — Proxy responses only; upstream requests still occur.");
   }
 }

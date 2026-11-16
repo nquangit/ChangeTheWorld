@@ -63,6 +63,10 @@ class UiTest {
               p.newDraft(seed);
               find(p, JButton.class, "Save").doClick();
               assertEquals(1, work.engine.configuration().rules().size());
+              // Burp themes can reset JTable to a single-line row after panel construction.
+              JTable rules = (JTable) descendant(p, JTable.class);
+              rules.setRowHeight(20);
+              assertRuleLinesFit(rules);
               find(p, JCheckBox.class, "Enable overrides").doClick();
               assertFalse(work.engine.configuration().enabled());
               find(p, JCheckBox.class, "Enable overrides").doClick();
@@ -93,6 +97,19 @@ class UiTest {
           });
     } finally {
       work.close();
+    }
+  }
+
+  static void assertRuleLinesFit(JTable rules) {
+    Component cell = rules.prepareRenderer(rules.getCellRenderer(0, 1), 0, 1);
+    cell.setBounds(0, 0, 240, rules.getRowHeight(0) - rules.getRowMargin());
+    Container content = (Container) cell;
+    content.doLayout();
+    for (Component child : content.getComponents()) {
+      JLabel label = (JLabel) child;
+      assertTrue(
+          label.getHeight() >= label.getFontMetrics(label.getFont()).getHeight(),
+          "Theme must leave enough height for each rule line: " + label.getText());
     }
   }
 
