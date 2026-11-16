@@ -1,0 +1,164 @@
+package changetheworld;
+
+import burp.api.montoya.MontoyaApi;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import javax.swing.SwingUtilities;
+
+/** One bounded I/O queue; shutdown cancels queued work and stops the UI timer. */
+public final class Workspace implements AutoCloseable {
+  public final MontoyaApi api;
+  public final RuleEngine engine = new RuleEngine();
+  public final Diagnostics diagnostics;
+  private final ProjectStore store;
+  private final ThreadPoolExecutor io =
+      new ThreadPoolExecutor(
+          1,
+          1,
+          0,
+          TimeUnit.MILLISECONDS,
+          new ArrayBlockingQueue<>(16),
+          r -> {
+            Thread t = new Thread(r, "ChangeTheWorld-IO");
+            t.setDaemon(true);
+            return t;
+          });
+  private final AtomicBoolean closed = new AtomicBoolean();
+  private final AtomicBoolean saveRequested = new AtomicBoolean();
+  private volatile MainPanel panel;
+
+  public Workspace(MontoyaApi api) {
+    this.api = api;
+    diagnostics = new Diagnostics(api.logging());
+    ProjectStore candidate = null;
+    try {
+      candidate = new ProjectStore(api.persistence().extensionData());
+    } catch (RuntimeException e) {
+      diagnostics.message(
+          "Project persistence unavailable; session only. Export JSON before unloading.", true);
+    }
+    store = candidate;
+  }
+
+  public boolean isClosed() {
+    return closed.get();
+  }
+
+  public void start() {
+    background(
+        () -> {
+          if (store != null)
+            try {
+              engine.update(store.load());
+            } catch (RuntimeException e) {
+              engine.update(new Configuration(1, false, false, java.util.List.of()));
+              diagnostics.message(
+                  "Saved configuration could not be loaded; engine disabled. Existing data retained"
+                      + " until an explicit save.",
+                  true);
+            }
+          onEdt(
+              () -> {
+                panel = new MainPanel(this);
+                api.userInterface().applyThemeToComponent(panel);
+                api.userInterface().registerSuiteTab("ChangeTheWorld", panel);
+                api.userInterface().registerContextMenuItemsProvider(new TrafficMenu(this, panel));
+              });
+        });
+  }
+
+  public void update(Configuration config) {
+    if (closed.get()) return;
+    saveRequested.set(true);
+    engine.update(config);
+    diagnostics.retainRules(config.rules());
+    background(
+        () -> {
+          if (store != null)
+            try {
+              store.save(config);
+            } catch (RuntimeException e) {
+              diagnostics.message(
+                  "Project save failed; configuration remains active in memory. Export JSON for"
+                      + " backup.",
+                  true);
+            }
+          if (config.debug())
+            diagnostics.message(
+                "Configuration activated: rules="
+                    + config.rules().size()
+                    + " engine="
+                    + config.enabled(),
+                false);
+        });
+  }
+
+  public void background(Runnable task) {
+    if (closed.get()) return;
+    try {
+      io.execute(
+          () -> {
+            if (!closed.get())
+              try {
+                task.run();
+              } catch (Exception e) {
+                diagnostics.message(
+                    "Background operation failed (" + e.getClass().getSimpleName() + ")", true);
+                onEdt(
+                    () -> {
+                      if (panel != null)
+                        panel.error(
+                            "Operation failed: "
+                                + e.getClass().getSimpleName()
+                                + ". Check file permissions and configuration.");
+                    });
+              }
+          });
+    } catch (RejectedExecutionException e) {
+      diagnostics.message("I/O queue full; operation not queued. Retry the action.", true);
+      onEdt(
+          () -> {
+            if (panel != null) panel.error("I/O queue full. Retry the action.");
+          });
+    }
+  }
+
+  public void onEdt(Runnable task) {
+    SwingUtilities.invokeLater(
+        () -> {
+          if (!closed.get()) task.run();
+        });
+  }
+
+  @Override
+  public void close() {
+    if (!closed.compareAndSet(false, true)) return;
+    Configuration latest = engine.configuration();
+    engine.update(new Configuration(1, false, false, java.util.List.of()));
+    io.getQueue().clear();
+    // Flush the latest explicit save instead of losing queued settings during a reload.
+    if (saveRequested.get() && store != null)
+      io.execute(
+          () -> {
+            try {
+              store.save(latest);
+            } catch (RuntimeException e) {
+              diagnostics.message(
+                  "Final project save failed; retain a JSON backup before unloading.", true);
+            }
+          });
+    io.shutdown();
+    if (!SwingUtilities.isEventDispatchThread()) {
+      try {
+        if (!io.awaitTermination(2, TimeUnit.SECONDS)) io.shutdownNow();
+      } catch (InterruptedException e) {
+        io.shutdownNow();
+        Thread.currentThread().interrupt();
+      }
+    }
+    SwingUtilities.invokeLater(
+        () -> {
+          if (panel != null) panel.close();
+        });
+  }
+}
