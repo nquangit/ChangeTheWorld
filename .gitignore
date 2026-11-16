@@ -40,3 +40,7 @@ bin/
 
 ### Mac OS ###
 .DS_Store
+# Maven and local runtime data
+/target/
+*.log
+/.idea/
