@@ -11,7 +11,8 @@
 | `ProxyHandler` | Proxy-only Montoya adapter; applies once before sending; scoped request cache preparation |
 | `Configuration` / `ProjectStore` | Schema 1 JSON, aggregate limits, native project persistence; never preferences |
 | `Workspace` | Bounded background I/O queue, load/save coordinator and unload cleanup |
-| `MainPanel` | EDT Swing toolbar/table/detail editor, native raw HTTP editor, Save/Discard and diagnostics |
+| `MainPanel` | EDT source-focused split/tab workspace, collapsible rules/activity, native raw HTTP editor and Save/Discard |
+| `CodeEditor` | Swing RSyntaxTextArea editor, language/theme/gutter/folding, bounded search decoration and size-checked replacements |
 | `TrafficMenu` / `BodyDecoder` | Narrow traffic drafts, bounded decoded body export and file linkage |
 | `Diagnostics` | Thread-safe successful hit counts, 300-event ring and sanitized extension logs |
 
@@ -50,8 +51,16 @@ Verified against the actual Maven Central `montoya-api-2026.7.jar` using `javap`
 
 The context workflow selects the tab through standard Swing parent tab containers and focuses its draft. Burp layouts that do not expose a parent `JTabbedPane` may require selecting ChangeTheWorld manually. This avoids inventing a Montoya tab-selection method.
 
-Java 21 is inherited from the starter. Maven replaces Gradle because the user explicitly requested it. Montoya is `provided`, never shaded. Gson is the single runtime library and is relocated to avoid dependency collisions with Burp/other extensions. JUnit/Mockito are test-only. Native Montoya concrete message implementations exist only inside Burp, so adapter tests use mocks and cannot certify actual HTTP/2 serialization.
+Java 21 is inherited from the starter. Maven replaces Gradle because the user explicitly requested it. Montoya is `provided`, never shaded. Gson and RSyntaxTextArea 4.0.1 are the runtime libraries; both are relocated to avoid collisions with Burp/other extensions. RSyntaxTextArea supplies the inline code editor; native Burp raw HTTP editing remains available. Theme resources and tokenizer lookup are verified against the shaded JAR. JUnit/Mockito are test-only. Native Montoya concrete message implementations exist only inside Burp, so adapter tests use mocks and cannot certify actual HTTP/2 serialization.
 
-## Deliberate v0.1.0 limitations
+## Deliberate limitations
 
 No offline mock semantics, interception of other tools, scripting, external process execution, listeners, cloud storage or routing changes. Local File is binary-safe; editable inline/raw content is UTF-8 text. Raw response headers are an intentional full replacement. Unsupported content encodings are rejected during export rather than written as misleading source files. Regex can backtrack: use simple patterns or exact matching. HTTP correctness/cache policy is detailed in README and covered by core tests; browser/proxy integration is tracked separately.
+
+## Source editing workspace (v0.1.1)
+
+The response editor and matching form occupy separate tabs. A narrow ordered rule list renders all scope fields on multiple lines. The activity drawer starts closed. Focus mode hides both auxiliary areas; the view controls preserve their previous selections when focus mode ends. UI visibility and editor theme/language overrides are session-local, while rule storage remains schema 1.
+
+RSyntaxTextArea is a Swing library with a [BSD 3-Clause license](https://github.com/bobbylight/RSyntaxTextArea). It is bundled by Maven; no script engine, web view or process execution is introduced. Search is explicit rather than run on each keypress. Up to 500 matches are decorated for buffers <= 2 MiB. Larger buffers retain current-selection search; caret token occurrence highlighting stops above 1 MiB. Replace all builds and validates an output buffer before an atomic undoable edit, with the existing 16 MiB UTF-8 limit. Regex remains trusted user input without a timeout.
+
+Theme loading reads small bundled classpath resources. This does not read user/project files. The look-and-feel listener is removed on unload and occurrence highlighting, folding/parser timers and caret blinking are stopped.

@@ -1,20 +1,21 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
-  <groupId>io.github.changetheworld</groupId><artifactId>changetheworld</artifactId><version>0.1.0</version>
+  <groupId>io.github.changetheworld</groupId><artifactId>changetheworld</artifactId><version>0.1.1</version>
   <name>ChangeTheWorld</name><description>Native Burp Proxy response overrides</description>
   <properties><maven.compiler.release>21</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
   <dependencies>
     <dependency><groupId>net.portswigger.burp.extensions</groupId><artifactId>montoya-api</artifactId><version>2026.7</version><scope>provided</scope></dependency>
     <dependency><groupId>com.google.code.gson</groupId><artifactId>gson</artifactId><version>2.13.2</version><exclusions><exclusion><groupId>com.google.errorprone</groupId><artifactId>error_prone_annotations</artifactId></exclusion></exclusions></dependency>
+    <dependency><groupId>com.fifesoft</groupId><artifactId>rsyntaxtextarea</artifactId><version>4.0.1</version></dependency>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.13.4</version><scope>test</scope></dependency>
     <dependency><groupId>org.mockito</groupId><artifactId>mockito-core</artifactId><version>5.20.0</version><scope>test</scope></dependency>
   </dependencies>
-  <build><finalName>ChangeTheWorld-0.1.0</finalName><plugins>
+  <build><finalName>ChangeTheWorld-0.1.1</finalName><plugins>
     <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version></plugin>
     <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version><configuration><argLine>-javaagent:"${settings.localRepository}/org/mockito/mockito-core/5.20.0/mockito-core-5.20.0.jar"</argLine></configuration></plugin>
     <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-shade-plugin</artifactId><version>3.6.1</version><executions><execution><phase>package</phase><goals><goal>shade</goal></goals><configuration>
       <createDependencyReducedPom>false</createDependencyReducedPom>
-      <relocations><relocation><pattern>com.google.gson</pattern><shadedPattern>changetheworld.internal.gson</shadedPattern></relocation></relocations>
+      <relocations><relocation><pattern>com.google.gson</pattern><shadedPattern>changetheworld.internal.gson</shadedPattern></relocation><relocation><pattern>org.fife</pattern><shadedPattern>changetheworld.internal.fife</shadedPattern></relocation></relocations>
       <filters><filter><artifact>*:*</artifact><excludes><exclude>META-INF/*.SF</exclude><exclude>META-INF/*.RSA</exclude><exclude>META-INF/*.DSA</exclude><exclude>module-info.class</exclude><exclude>META-INF/versions/**/module-info.class</exclude></excludes></filter></filters>
     </configuration></execution></executions></plugin>
   </plugins></build>

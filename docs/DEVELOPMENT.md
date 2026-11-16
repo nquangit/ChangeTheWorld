@@ -9,7 +9,7 @@ mvn clean verify
 
 The first invocation downloads plugins/dependencies from Maven Central. Subsequent builds can use `mvn -o clean verify` once dependencies are cached. For a restricted home directory, use `-Dmaven.repo.local=/absolute/writable/cache` (the delivery run used `/tmp/changetheworld-m2`).
 
-The final installable artifact is `target/ChangeTheWorld-0.1.0.jar`. Maven Shade relocates Gson and excludes provided Montoya/test dependencies. Do not load the intermediate `original-` JAR. Inspect with `jar tf target/ChangeTheWorld-0.1.0.jar`; it must include `Extension.class` and must not include `burp/api/montoya/`.
+The final installable artifact is `target/ChangeTheWorld-0.1.1.jar`. Maven Shade relocates Gson and RSyntaxTextArea and excludes provided Montoya/test dependencies. Do not load the intermediate `original-` JAR. Inspect with `jar tf target/ChangeTheWorld-0.1.1.jar`; it must include `Extension.class` and must not include `burp/api/montoya/`.
 
 Keep core matching/content independent of Swing. Compile regex at configuration activation; publish whole immutable snapshots. Keep file reads bounded, Proxy-only registrations, original-response fail-open behavior and the special-status policy. Application disk I/O belongs on Proxy worker/background I/O threads, never Swing's EDT. Use the native Montoya response editor for raw response editing. Do not add a legacy Burp API or local mock server.
 
@@ -18,3 +18,5 @@ Mockito is loaded explicitly as a **test JVM Java agent** through Surefire, avoi
 Build artifacts, caches, IDE data and runtime logs are ignored. Do not commit captured HTTP traffic or local rule backups. Commits are unsigned through repository-local `commit.gpgsign=false`, as requested. The starter commit preserves the original Gradle files; do not reintroduce a second active build.
 
 Manual tests require a running Burp instance and authorized endpoints. Use [MANUAL_TESTS.md](MANUAL_TESTS.md); do not mark it passed based on unit tests. Review [ARCHITECTURE.md](ARCHITECTURE.md) for API verification and design constraints.
+
+For optional visual verification with an X server, run `mvn -Dtest=UiTest -Dctw.uiPreview=true test`. On Linux a virtual display can be used: `xvfb-run -a mvn -Dtest=UiTest -Dctw.uiPreview=true test`. This renders the real Swing source editor into `target/ui-preview.png` and `target/ui-preview-focus.png`; Burp's native editor/API are mocked. This is not a live Burp integration test. Normal unit tests remain headless-compatible.

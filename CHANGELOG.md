@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 — 2026-11-16
+
+- Redesigned the workspace around Response and Match & options tabs, reclaiming code editing height.
+- Compact multi-line rule rows, grouped Actions/Options menus, collapsible rules/activity and a Focus editor toggle.
+- Added privately bundled RSyntaxTextArea 4.0.1 for line numbers, syntax colors, folding, bracket/current-line highlights, language/theme selection, font zoom and wrap.
+- Added inline find/replace with case/whole-word/regex options, bounded match highlights, regex groups, size-checked Replace all and undo.
+- Added save/search keyboard shortcuts and source-editor/layout regression tests; retained native Burp raw HTTP editing and schema 1 project compatibility.
+
 ## 0.1.0 — 2026-11-16
 
 - Initial ChangeTheWorld release using Java 21, Maven and Montoya 2026.7.

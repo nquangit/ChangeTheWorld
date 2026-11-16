@@ -31,7 +31,22 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private final JCheckBox enabled = new JCheckBox("Rule enabled", true),
       query = new JCheckBox("Match query string", true),
       cache = new JCheckBox("Disable cache and conditional/range requests for this rule");
-  private final JTextArea inline = new JTextArea(), activity = new JTextArea();
+  private final org.fife.ui.rsyntaxtextarea.RSyntaxTextArea inline;
+  private final JTextArea activity = new JTextArea();
+  private final CodeEditor sourceEditor;
+  private final JTabbedPane detailTabs = new JTabbedPane();
+  private final JToggleButton rulesToggle = new JToggleButton("Rules", true),
+      activityToggle = new JToggleButton("Activity"),
+      focusToggle = new JToggleButton("Focus editor");
+  private final JLabel scope = new JLabel(), ruleCount = new JLabel();
+  private final JPanel sidebar;
+  private final JSplitPane masterSplit, verticalSplit;
+  private int rulesWidth = 330;
+  private final java.beans.PropertyChangeListener themeListener =
+      e -> {
+        if ("lookAndFeel".equals(e.getPropertyName()))
+          SwingUtilities.invokeLater(this::applyEditorTheme);
+      };
   private final HttpResponseEditor raw;
   private final JPanel cards = new JPanel(new CardLayout());
   private final JLabel status = new JLabel("Select a rule or Add. Changes take effect after Save.");
@@ -41,72 +56,170 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private String previousEvents = "";
 
   public MainPanel(Workspace work) {
-    super(new BorderLayout(6, 6));
+    super(new BorderLayout(0, 8));
     this.work = work;
+    setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
     raw = work.api.userInterface().createHttpResponseEditor();
+    sourceEditor = new CodeEditor(work.api.userInterface().currentEditorFont());
+    inline = sourceEditor.textArea();
     table = new JTable(model);
     table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     table.setAutoCreateRowSorter(false);
-    var toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT));
+    table.setRowHeight(88);
+    table.setShowGrid(false);
+    table.setIntercellSpacing(new Dimension(0, 0));
+    table.setFillsViewportHeight(true);
+    table.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
+    table.getColumnModel().getColumn(0).setMinWidth(30);
+    table.getColumnModel().getColumn(0).setMaxWidth(34);
+    table.getColumnModel().getColumn(1).setPreferredWidth(245);
+    table.getColumnModel().getColumn(1).setCellRenderer(new RuleCell());
+    table.getColumnModel().getColumn(2).setMinWidth(38);
+    table.getColumnModel().getColumn(2).setMaxWidth(48);
     global.setSelected(config().enabled());
     debug.setSelected(config().debug());
-    toolbar.add(global);
-    toolbar.add(debug);
-    button(toolbar, "Add", () -> newDraft(defaultRule()));
-    button(
-        toolbar,
-        "Edit",
-        () -> {
-          if (selected() != null) load(selected());
+
+    JPanel top = new JPanel(new BorderLayout(12, 0));
+    JPanel identity = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+    JLabel title = new JLabel("ChangeTheWorld");
+    title.setFont(title.getFont().deriveFont(Font.BOLD, 16f));
+    identity.add(title);
+    identity.add(global);
+    top.add(identity, BorderLayout.WEST);
+    JPanel tools = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
+    tools.add(rulesToggle);
+    tools.add(activityToggle);
+    tools.add(focusToggle);
+    JButton options = new JButton("Options ▾");
+    options.addActionListener(
+        e -> {
+          JPopupMenu menu = new JPopupMenu();
+          menuItem(menu, "Import JSON…", this::importJson);
+          menuItem(menu, "Export JSON…", this::exportJson);
+          menu.addSeparator();
+          menu.add(debug);
+          menu.show(options, 0, options.getHeight());
         });
-    button(toolbar, "Delete", this::delete);
-    button(toolbar, "Duplicate", this::duplicate);
-    button(toolbar, "Enable / Disable", this::toggle);
-    button(toolbar, "Up", () -> move(-1));
-    button(toolbar, "Down", () -> move(1));
-    button(toolbar, "Import JSON", this::importJson);
-    button(toolbar, "Export JSON", this::exportJson);
-    add(toolbar, BorderLayout.NORTH);
+    tools.add(options);
+    top.add(tools, BorderLayout.EAST);
+    add(top, BorderLayout.NORTH);
     global.addActionListener(e -> replaceRules(config().rules()));
     debug.addActionListener(e -> replaceRules(config().rules()));
-    JPanel fields = new JPanel(new GridBagLayout());
-    int row = 0;
-    field(fields, row++, "Name", name);
-    field(fields, row++, "Protocol", protocol);
-    field(fields, row++, "Host (regex in REGEX mode)", host);
-    field(fields, row++, "Port", port);
-    field(fields, row++, "HTTP method", method);
-    field(fields, row++, "Path (regex in REGEX mode)", path);
-    field(fields, row++, "Matching mode", mode);
-    field(fields, row++, "Query", query);
-    field(fields, row++, "State", enabled);
-    field(fields, row++, "Override type", type);
-    field(fields, row++, "Content-Type (blank preserves)", contentType);
-    field(fields, row, "Cache", cache);
-    inline.setFont(work.api.userInterface().currentEditorFont());
-    inline.setTabSize(2);
-    cards.add(new JScrollPane(inline), Rule.OverrideType.INLINE_BODY.name());
-    JPanel files = new JPanel(new BorderLayout(6, 6));
-    var fileRow = new JPanel(new BorderLayout(6, 6));
+
+    sidebar = new JPanel(new BorderLayout(0, 6));
+    sidebar.setMinimumSize(new Dimension(240, 0));
+    sidebar.setPreferredSize(new Dimension(330, 400));
+    JPanel listHeader = new JPanel(new BorderLayout());
+    ruleCount.setFont(ruleCount.getFont().deriveFont(Font.BOLD));
+    listHeader.add(ruleCount, BorderLayout.WEST);
+    JPanel listActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 3, 0));
+    button(listActions, "Add", () -> newDraft(defaultRule()));
+    JButton ruleActions = new JButton("Actions ▾");
+    ruleActions.addActionListener(
+        e -> {
+          JPopupMenu menu = new JPopupMenu();
+          menuItem(
+              menu,
+              "Edit match & options",
+              () -> {
+                if (selected() != null) detailTabs.setSelectedIndex(1);
+              });
+          menuItem(menu, "Duplicate", this::duplicate);
+          menuItem(menu, "Enable / Disable", this::toggle);
+          menu.addSeparator();
+          menuItem(menu, "Move up", () -> move(-1));
+          menuItem(menu, "Move down", () -> move(1));
+          menu.addSeparator();
+          menuItem(menu, "Delete…", this::delete);
+          menu.show(ruleActions, 0, ruleActions.getHeight());
+        });
+    listActions.add(ruleActions);
+    listHeader.add(listActions, BorderLayout.EAST);
+    sidebar.add(listHeader, BorderLayout.NORTH);
+    JScrollPane rulesScroll = new JScrollPane(table);
+    rulesScroll.setBorder(BorderFactory.createLineBorder(borderColor()));
+    sidebar.add(rulesScroll, BorderLayout.CENTER);
+    JLabel orderHint = new JLabel("First enabled match wins");
+    orderHint.setBorder(BorderFactory.createEmptyBorder(2, 5, 2, 0));
+    sidebar.add(orderHint, BorderLayout.SOUTH);
+
+    JPanel detail = new JPanel(new BorderLayout(0, 6));
+    detail.setMinimumSize(new Dimension(0, 0));
+    JPanel heading = new JPanel(new BorderLayout(8, 4));
+    JPanel nameRow = new JPanel(new BorderLayout(8, 0));
+    nameRow.add(new JLabel("Rule name"), BorderLayout.WEST);
+    nameRow.add(name, BorderLayout.CENTER);
+    nameRow.add(enabled, BorderLayout.EAST);
+    heading.add(nameRow, BorderLayout.NORTH);
+    scope.setMinimumSize(new Dimension(0, 18));
+    scope.setBorder(BorderFactory.createEmptyBorder(1, 2, 3, 0));
+    heading.add(scope, BorderLayout.SOUTH);
+    detail.add(heading, BorderLayout.NORTH);
+
+    cards.add(sourceEditor, Rule.OverrideType.INLINE_BODY.name());
+    JPanel files = new JPanel(new BorderLayout(8, 10));
+    files.setBorder(BorderFactory.createEmptyBorder(16, 12, 12, 12));
+    JPanel fileRow = new JPanel(new BorderLayout(8, 0));
     fileRow.add(file, BorderLayout.CENTER);
     JButton browse = new JButton("Browse…");
     browse.addActionListener(e -> browse());
     fileRow.add(browse, BorderLayout.EAST);
-    files.add(fileRow, BorderLayout.NORTH);
-    files.add(
-        new JLabel(
-            "Current bytes are read on every hit; maximum 16 MiB. File contents are never"
-                + " executed."),
-        BorderLayout.CENTER);
+    JPanel fileHeading = new JPanel(new BorderLayout(0, 6));
+    fileHeading.add(new JLabel("Linked local file"), BorderLayout.NORTH);
+    fileHeading.add(fileRow, BorderLayout.CENTER);
+    files.add(fileHeading, BorderLayout.NORTH);
+    JTextArea fileHelp =
+        new JTextArea(
+            "Edit this file in your external editor, then reload the page.\n\n"
+                + "The latest bytes are read for every matching response.\n"
+                + "Text and binary files are supported, up to 16 MiB.");
+    fileHelp.setEditable(false);
+    fileHelp.setOpaque(false);
+    fileHelp.setFont(getFont());
+    files.add(fileHelp, BorderLayout.CENTER);
     cards.add(files, Rule.OverrideType.LOCAL_FILE.name());
     cards.add(raw.uiComponent(), Rule.OverrideType.RAW_HTTP_RESPONSE.name());
-    var detail = new JPanel(new BorderLayout(4, 4));
-    detail.add(fields, BorderLayout.NORTH);
-    detail.add(cards, BorderLayout.CENTER);
-    var actions = new JPanel(new FlowLayout(FlowLayout.LEFT));
-    button(actions, "Save", this::save);
+    JPanel response = new JPanel(new BorderLayout(0, 4));
+    response.setMinimumSize(new Dimension(0, 0));
+    JPanel responseOptions = new JPanel(new BorderLayout(12, 0));
+    responseOptions.setBorder(BorderFactory.createEmptyBorder(6, 4, 5, 4));
+    JPanel kind = new JPanel(new BorderLayout(6, 0));
+    kind.add(new JLabel("Override"), BorderLayout.WEST);
+    kind.add(type, BorderLayout.CENTER);
+    responseOptions.add(kind, BorderLayout.WEST);
+    JPanel mime = new JPanel(new BorderLayout(6, 0));
+    mime.add(new JLabel("Content-Type"), BorderLayout.WEST);
+    mime.add(contentType, BorderLayout.CENTER);
+    contentType.setToolTipText("Leave blank to preserve the original media type");
+    responseOptions.add(mime, BorderLayout.CENTER);
+    response.add(responseOptions, BorderLayout.NORTH);
+    response.add(cards, BorderLayout.CENTER);
+    type.setRenderer(
+        new DefaultListCellRenderer() {
+          @Override
+          public Component getListCellRendererComponent(
+              JList<?> list, Object value, int index, boolean selected, boolean focus) {
+            return super.getListCellRendererComponent(
+                list,
+                value instanceof Rule.OverrideType t ? typeName(t) : value,
+                index,
+                selected,
+                focus);
+          }
+        });
+    detailTabs.addTab("Response", response);
+    detailTabs.addTab("Match & options", matchingPanel());
+    detail.add(detailTabs, BorderLayout.CENTER);
+
+    JPanel actions = new JPanel(new BorderLayout(8, 0));
+    JPanel saveActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
+    JButton save = new JButton("Save");
+    save.setBackground(new Color(205, 78, 30));
+    save.setForeground(Color.WHITE);
+    save.addActionListener(e -> save());
+    saveActions.add(save);
     button(
-        actions,
+        saveActions,
         "Discard",
         () -> {
           Rule r =
@@ -114,19 +227,50 @@ public final class MainPanel extends JPanel implements AutoCloseable {
                   .filter(x -> x.id().equals(editing))
                   .findFirst()
                   .orElse(null);
-          if (r == null) load(defaultRule());
-          else load(r);
+          load(r == null ? defaultRule() : r);
+          selectId(editing);
         });
-    actions.add(status);
+    actions.add(saveActions, BorderLayout.WEST);
+    status.setMinimumSize(new Dimension(0, 20));
+    actions.add(status, BorderLayout.CENTER);
     detail.add(actions, BorderLayout.SOUTH);
-    var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new JScrollPane(table), detail);
-    split.setResizeWeight(0.40);
+    bindSave(detail);
+
+    masterSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, sidebar, detail);
+    masterSplit.setBorder(null);
+    masterSplit.setContinuousLayout(true);
+    masterSplit.setResizeWeight(0);
+    masterSplit.setDividerLocation(330);
     activity.setEditable(false);
-    activity.setRows(6);
     activity.setFont(work.api.userInterface().currentEditorFont());
-    var vertical = new JSplitPane(JSplitPane.VERTICAL_SPLIT, split, new JScrollPane(activity));
-    vertical.setResizeWeight(0.82);
-    add(vertical, BorderLayout.CENTER);
+    activity.setRows(6);
+    JPanel activityPanel = new JPanel(new BorderLayout(0, 4));
+    activityPanel.setMinimumSize(new Dimension(0, 0));
+    JPanel activityHeading = new JPanel(new BorderLayout());
+    activityHeading.add(new JLabel("Override activity"), BorderLayout.WEST);
+    button(
+        activityHeading,
+        "Close",
+        () -> {
+          activityToggle.setSelected(false);
+          updateLayout();
+        });
+    activityPanel.add(activityHeading, BorderLayout.NORTH);
+    activityPanel.add(new JScrollPane(activity), BorderLayout.CENTER);
+    verticalSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, masterSplit, activityPanel);
+    verticalSplit.setResizeWeight(1);
+    verticalSplit.setContinuousLayout(true);
+    verticalSplit.setBorder(null);
+    add(verticalSplit, BorderLayout.CENTER);
+    rulesToggle.addActionListener(e -> updateLayout());
+    activityToggle.addActionListener(e -> updateLayout());
+    focusToggle.addActionListener(
+        e -> {
+          if (focusToggle.isSelected()) detailTabs.setSelectedIndex(0);
+          updateLayout();
+        });
+    updateLayout();
+
     DocumentListener listener =
         new DocumentListener() {
           public void insertUpdate(DocumentEvent e) {
@@ -166,19 +310,167 @@ public final class MainPanel extends JPanel implements AutoCloseable {
               }
             });
     load(defaultRule());
+    updateRuleCount();
     timer =
         new javax.swing.Timer(
             1000,
             e -> {
-              model.fireTableRowsUpdated(0, Math.max(0, model.getRowCount() - 1));
+              if (model.getRowCount() > 0) model.fireTableRowsUpdated(0, model.getRowCount() - 1);
               String events = String.join("\n", work.diagnostics.events());
               if (!events.equals(previousEvents)) {
                 activity.setText(events);
                 activity.setCaretPosition(activity.getDocument().getLength());
                 previousEvents = events;
+                activityToggle.setText("Activity (" + work.diagnostics.events().size() + ")");
               }
             });
     timer.start();
+    UIManager.addPropertyChangeListener(themeListener);
+  }
+
+  private JPanel matchingPanel() {
+    JPanel fields = new JPanel(new GridBagLayout());
+    fields.setBorder(BorderFactory.createEmptyBorder(12, 12, 16, 12));
+    int row = 0;
+    field(fields, row++, "Protocol", protocol);
+    field(fields, row++, "Destination host", host);
+    field(fields, row++, "Destination port", port);
+    field(fields, row++, "HTTP method", method);
+    field(fields, row++, "Request path", path);
+    field(fields, row++, "Matching mode", mode);
+    field(fields, row++, "Query string", query);
+    field(fields, row, "Cache policy", cache);
+    host.setToolTipText("Exact hostname, or a full-match Java regex in REGEX mode");
+    path.setToolTipText("Case-sensitive path; regex applies to the full path in REGEX mode");
+    JPanel wrapper = new JPanel(new BorderLayout());
+    wrapper.add(fields, BorderLayout.NORTH);
+    JTextArea help =
+        new JTextArea(
+            "Scope is always restricted by protocol, destination port and HTTP method.\n"
+                + "REGEX mode applies only to host and path. Save activates your changes.");
+    help.setFont(getFont());
+    help.setOpaque(false);
+    help.setEditable(false);
+    help.setBorder(BorderFactory.createEmptyBorder(0, 16, 0, 16));
+    wrapper.add(help, BorderLayout.CENTER);
+    JPanel panel = new JPanel(new BorderLayout());
+    JScrollPane scroll = new JScrollPane(wrapper);
+    scroll.setBorder(null);
+    panel.add(scroll, BorderLayout.CENTER);
+    return panel;
+  }
+
+  private static Color borderColor() {
+    Color c = UIManager.getColor("Separator.foreground");
+    return c == null ? new Color(218, 222, 228) : c;
+  }
+
+  private static String typeName(Rule.OverrideType t) {
+    return switch (t) {
+      case INLINE_BODY -> "Inline body";
+      case LOCAL_FILE -> "Local file";
+      case RAW_HTTP_RESPONSE -> "Raw HTTP response";
+    };
+  }
+
+  private static void menuItem(JPopupMenu menu, String title, Runnable action) {
+    JMenuItem item = new JMenuItem(title);
+    item.addActionListener(e -> action.run());
+    menu.add(item);
+  }
+
+  private void bindSave(JComponent component) {
+    for (String stroke : List.of("control S", "meta S")) {
+      component
+          .getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+          .put(KeyStroke.getKeyStroke(stroke), "save-rule");
+    }
+    component
+        .getActionMap()
+        .put(
+            "save-rule",
+            new javax.swing.AbstractAction() {
+              public void actionPerformed(java.awt.event.ActionEvent e) {
+                save();
+              }
+            });
+  }
+
+  private void updateRuleCount() {
+    ruleCount.setText("Override rules · " + config().rules().size());
+  }
+
+  private void updateScope() {
+    String text =
+        method.getText()
+            + "  "
+            + protocol.getSelectedItem()
+            + "://"
+            + host.getText()
+            + ":"
+            + port.getValue()
+            + path.getText();
+    scope.setText(text);
+    scope.setToolTipText(text);
+    sourceEditor.setContentHint(contentType.getText(), path.getText());
+  }
+
+  public void applyEditorTheme() {
+    sourceEditor.applyTheme();
+  }
+
+  private void updateLayout() {
+    boolean focus = focusToggle.isSelected(),
+        showRules = rulesToggle.isSelected() && !focus,
+        showActivity = activityToggle.isSelected() && !focus;
+    if (sidebar.isVisible() && !showRules)
+      rulesWidth = Math.max(240, masterSplit.getDividerLocation());
+    sidebar.setVisible(showRules);
+    masterSplit.setDividerSize(showRules ? 7 : 0);
+    masterSplit.setDividerLocation(showRules ? rulesWidth : 0);
+    verticalSplit.getBottomComponent().setVisible(showActivity);
+    verticalSplit.setDividerSize(showActivity ? 7 : 0);
+    verticalSplit.setDividerLocation(showActivity ? 0.76 : 1.0);
+    rulesToggle.setEnabled(!focus);
+    activityToggle.setEnabled(!focus);
+    revalidate();
+    repaint();
+  }
+
+  private final class RuleCell extends JPanel implements javax.swing.table.TableCellRenderer {
+    private final JLabel title = new JLabel(),
+        target = new JLabel(),
+        requestPath = new JLabel(),
+        kind = new JLabel();
+
+    RuleCell() {
+      super(new GridLayout(4, 1, 0, 1));
+      setBorder(BorderFactory.createEmptyBorder(6, 7, 6, 4));
+      for (JLabel l : List.of(title, target, requestPath, kind)) {
+        l.putClientProperty("html.disable", Boolean.TRUE);
+        add(l);
+      }
+      title.setFont(title.getFont().deriveFont(Font.BOLD));
+      kind.setFont(kind.getFont().deriveFont(11f));
+    }
+
+    @Override
+    public Component getTableCellRendererComponent(
+        JTable table, Object value, boolean selected, boolean focus, int row, int column) {
+      Rule r = (Rule) value;
+      Color bg = selected ? table.getSelectionBackground() : table.getBackground(),
+          fg = selected ? table.getSelectionForeground() : table.getForeground();
+      Color secondary = selected ? fg : UIManager.getColor("Label.disabledForeground");
+      setBackground(bg);
+      title.setForeground(r.enabled() ? fg : secondary);
+      for (JLabel l : List.of(target, requestPath, kind)) l.setForeground(secondary);
+      title.setText(r.name());
+      target.setText(r.method() + "  " + r.host() + ":" + r.port());
+      requestPath.setText(r.path());
+      kind.setText(typeName(r.type()) + " · " + r.mode());
+      setToolTipText(r.protocol() + "://" + r.host() + ":" + r.port() + r.path());
+      return this;
+    }
   }
 
   private Configuration config() {
@@ -187,6 +479,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
 
   private void changed() {
     if (!loading) {
+      updateScope();
       dirty = true;
       status.setText("Unsaved changes — Save or Discard");
     }
@@ -280,13 +573,15 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       enabled.setSelected(r.enabled());
       query.setSelected(r.matchQuery());
       cache.setSelected(r.noCache());
-      inline.setText(r.type() == Rule.OverrideType.INLINE_BODY ? r.content() : "");
+      sourceEditor.setSource(
+          r.type() == Rule.OverrideType.INLINE_BODY ? r.content() : "", r.contentType(), r.path());
       raw.setResponse(
           nativeResponse(
               r.type() == Rule.OverrideType.RAW_HTTP_RESPONSE
                   ? r.content()
                   : "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"));
       ((CardLayout) cards.getLayout()).show(cards, r.type().name());
+      updateScope();
       dirty = false;
       status.setText("Save activates this rule. Discard restores saved values.");
     } finally {
@@ -303,6 +598,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     selectId(null);
     load(r);
     if (rawSeed != null) raw.setResponse(nativeResponse(rawSeed));
+    detailTabs.setSelectedIndex(0);
     dirty = true;
     status.setText("New rule — review scope and Save to activate");
     focusTab();
@@ -322,6 +618,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       var c = new Configuration(1, global.isSelected(), debug.isSelected(), rules);
       work.update(c);
       model.fireTableDataChanged();
+      updateRuleCount();
       selectId(editing);
     } catch (RuntimeException e) {
       error("Configuration rejected: " + e.getMessage());
@@ -358,6 +655,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       var c = new Configuration(1, global.isSelected(), debug.isSelected(), rules);
       work.update(c);
       model.fireTableDataChanged();
+      updateRuleCount();
       load(r);
       selectId(r.id());
     } catch (RuntimeException e) {
@@ -468,6 +766,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
                   global.setSelected(c.enabled());
                   debug.setSelected(c.debug());
                   model.fireTableDataChanged();
+                  updateRuleCount();
                   load(defaultRule());
                 });
           } catch (Exception e) {
@@ -498,12 +797,12 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   @Override
   public void close() {
     timer.stop();
+    sourceEditor.close();
+    UIManager.removePropertyChangeListener(themeListener);
   }
 
   private final class RulesTable extends AbstractTableModel {
-    private final String[] columns = {
-      "Enabled", "Name", "Host", "Method", "Path", "Override type", "Hits"
-    };
+    private final String[] columns = {"On", "Rule / target", "Hits"};
 
     public int getRowCount() {
       return config().rules().size();
@@ -518,18 +817,14 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     }
 
     public Class<?> getColumnClass(int c) {
-      return c == 0 ? Boolean.class : c == 6 ? Long.class : String.class;
+      return c == 0 ? Boolean.class : c == 2 ? Long.class : Rule.class;
     }
 
     public Object getValueAt(int i, int c) {
       Rule r = config().rules().get(i);
       return switch (c) {
         case 0 -> r.enabled();
-        case 1 -> r.name();
-        case 2 -> r.host() + ":" + r.port();
-        case 3 -> r.method();
-        case 4 -> r.path();
-        case 5 -> r.type().toString();
+        case 1 -> r;
         default -> work.diagnostics.hits(r.id());
       };
     }

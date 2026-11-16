@@ -1,4 +1,4 @@
-# ChangeTheWorld 0.1.0
+# ChangeTheWorld 0.1.1
 
 A Java 21 Burp Suite extension for replacing **Proxy response bodies** with inline UTF-8 text, current local file bytes or a complete raw HTTP response. Built with **Maven** and Montoya **2026.7**.
 
@@ -12,15 +12,15 @@ Requirements: JDK 21+, Maven 3.9+, network access to Maven Central for the first
 mvn clean verify
 ```
 
-Load **`target/ChangeTheWorld-0.1.0.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.1.0.jar`. Montoya is a `provided` dependency and is excluded from the distributable. The only runtime library is Gson, bundled in a private relocated package.
+Load **`target/ChangeTheWorld-0.1.1.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.1.1.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
 
 The starter used Gradle. It was deliberately migrated to Maven at the user's request; the original starter is preserved in the first Git commit.
 
 ## Rules and matching
 
-Open the **ChangeTheWorld** tab. Add a rule, edit the right-hand form and click **Save**. **Discard** restores the saved rule (or resets a new draft). Changing the selection prompts before discarding edits. Duplicates are new drafts until saved. Delete, enable/disable and move rules with the toolbar. Global enable and debug settings apply immediately.
+Open the **ChangeTheWorld** tab. Add a rule, edit the right-hand form and click **Save**. **Discard** restores the saved rule (or resets a new draft). Changing the selection prompts before discarding edits. Duplicates are new drafts until saved. Use **Actions** above the rule list to duplicate, enable/disable, move or delete a rule. Global enable applies immediately; debug diagnostics and JSON import/export are under **Options**.
 
-The table shows enabled state, name, host/port, method, path, override type and successful hit count. The first enabled matching rule wins. If that rule fails, the original response is returned; later rules are not tried.
+The compact multi-line rule list shows enabled state, name, host/port, method, path, override type and successful hit count. The first enabled matching rule wins. If that rule fails, the original response is returned; later rules are not tried.
 
 - Protocol, destination port and HTTP method always match exactly. Method is normalized to uppercase.
 - **EXACT**: case-insensitive host, case-sensitive full path. No implicit wildcards.
@@ -28,6 +28,20 @@ The table shows enabled state, name, host/port, method, path, override type and 
 - **Match query string** compares the full path and query, including order and encoding. When off, the incoming query is ignored; exact rule paths also drop their query when saved. No URL decoding or query sorting occurs.
 - Traffic-created rules default to the original protocol, exact hostname, port, method, complete path/query, and cache disabling. Review before Save; no rule is activated just by opening a draft.
 - Regex is trusted user configuration. Java regex has no execution timeout: avoid nested backtracking expressions. Match input is limited to 16 KiB paths and 1 KiB hosts.
+
+## Editing workspace
+
+**Response** is the default tab and gives most of the window to the editor. **Match & options** contains host/path/port/method, query and cache settings. Rule name and a scope summary stay visible above the tabs. The rule sidebar can be resized or hidden with **Rules**. Activity is collapsed by default; open it with **Activity**. **Focus editor** hides both side panels and restores your visibility choices when turned off. **Ctrl+S / Cmd+S** saves the rule.
+
+Inline Body uses a native Swing RSyntaxTextArea editor with:
+
+- Line numbers, syntax colors, current-line and matching-bracket highlights, folding, auto-indent and undo/redo.
+- Automatic language detection from Content-Type/path (JavaScript, JSON, HTML, CSS, XML), plus a manual language selector.
+- Auto/light/dark editor themes, a readable 14-point minimum initial font, font zoom and optional line wrap.
+- **Ctrl+F / Cmd+F** opens Find; **Ctrl+H / Cmd+H** opens Replace. Enter/F3 goes forward; Shift+F3 goes backward; Esc closes search.
+- Case-sensitive, whole-word and Java-regex matching; Replace and Replace all support capture groups such as `$1` in regex mode. Ctrl+Z undoes replacements. Replace all is size checked before changing the buffer.
+
+Search highlights at most 500 occurrences. For buffers above 2 MiB, only the current search selection is highlighted; caret occurrence highlighting is disabled above 1 MiB. Search executes on demand, avoiding a full scan on every keystroke. Keep regex patterns simple: Java regex has no timeout. These source-editor features apply to **Inline Body**; **Raw HTTP Response** retains Burp's native response editor and its own search controls. Local File rules continue to use your external editor.
 
 ## Override types
 

@@ -61,6 +61,7 @@ public final class Workspace implements AutoCloseable {
               () -> {
                 panel = new MainPanel(this);
                 api.userInterface().applyThemeToComponent(panel);
+                panel.applyEditorTheme();
                 api.userInterface().registerSuiteTab("ChangeTheWorld", panel);
                 api.userInterface().registerContextMenuItemsProvider(new TrafficMenu(this, panel));
               });

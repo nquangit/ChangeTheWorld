@@ -34,19 +34,147 @@ class UiTest {
               onEdt
                   .when(() -> HttpResponse.httpResponse(any(ByteArray.class)))
                   .thenReturn(mock(HttpResponse.class));
+              if (Boolean.getBoolean("ctw.uiPreview"))
+                try {
+                  UIManager.setLookAndFeel("javax.swing.plaf.nimbus.NimbusLookAndFeel");
+                } catch (Exception e) {
+                  throw new RuntimeException(e);
+                }
               MainPanel p = new MainPanel(work);
               panel.set(p);
-              p.newDraft(CoreTest.rule());
+              Rule seed = CoreTest.rule();
+              seed =
+                  new Rule(
+                      seed.id(),
+                      true,
+                      "Frontend application",
+                      seed.protocol(),
+                      seed.host(),
+                      seed.port(),
+                      seed.method(),
+                      seed.path(),
+                      true,
+                      seed.mode(),
+                      seed.type(),
+                      sampleSource(),
+                      "",
+                      "application/javascript",
+                      true);
+              p.newDraft(seed);
               find(p, JButton.class, "Save").doClick();
               assertEquals(1, work.engine.configuration().rules().size());
               find(p, JCheckBox.class, "Enable overrides").doClick();
               assertFalse(work.engine.configuration().enabled());
+              find(p, JCheckBox.class, "Enable overrides").doClick();
+              p.setSize(1440, 900);
+              layout(p);
+              layout(p);
+              CodeEditor code = (CodeEditor) descendant(p, CodeEditor.class);
+              assertTrue(
+                  code.getHeight() > 580,
+                  "Response editor should occupy most of the panel height: " + code.getHeight());
+              int normalWidth = code.getWidth();
+              find(p, JToggleButton.class, "Focus editor").doClick();
+              layout(p);
+              layout(p);
+              assertTrue(
+                  code.getWidth() > normalWidth + 200,
+                  "Focus mode should reclaim the rules sidebar");
+              find(p, JToggleButton.class, "Focus editor").doClick();
+              layout(p);
+              layout(p);
+              if (Boolean.getBoolean("ctw.uiPreview")) render(p, "target/ui-preview.png");
+              find(p, JToggleButton.class, "Focus editor").doClick();
+              layout(p);
+              layout(p);
+              if (Boolean.getBoolean("ctw.uiPreview")) render(p, "target/ui-preview-focus.png");
               p.close();
             }
           });
     } finally {
       work.close();
     }
+  }
+
+  private static void layout(Container c) {
+    c.doLayout();
+    for (Component child : c.getComponents()) if (child instanceof Container p) layout(p);
+  }
+
+  private static Component descendant(Container c, Class<?> type) {
+    for (Component child : c.getComponents()) {
+      if (type.isInstance(child)) return child;
+      if (child instanceof Container p) {
+        Component found = descendant(p, type);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  private static void render(JPanel p, String path) {
+    java.awt.image.BufferedImage image =
+        new java.awt.image.BufferedImage(
+            p.getWidth(), p.getHeight(), java.awt.image.BufferedImage.TYPE_INT_RGB);
+    JWindow window = new JWindow();
+    window.setContentPane(p);
+    window.setSize(p.getSize());
+    window.setVisible(true);
+    Graphics2D g = image.createGraphics();
+    try {
+      p.printAll(g);
+    } finally {
+      g.dispose();
+      window.dispose();
+    }
+    try {
+      javax.imageio.ImageIO.write(image, "png", java.nio.file.Path.of(path).toFile());
+    } catch (java.io.IOException e) {
+      throw new RuntimeException(e);
+    }
+  }
+
+  private static String sampleSource() {
+    return """
+    // Local source override · changes apply after Save
+    const settings = {
+      apiBase: 'https://example.test/api',
+      featureFlags: { preview: true, diagnostics: false },
+      retryDelay: 1000,
+    };
+
+    /** Fetch and render the latest application data. */
+    async function loadDashboard(userId) {
+      const response = await fetch(`${settings.apiBase}/users/${userId}`, {
+        method: 'GET',
+        headers: { 'Accept': 'application/json' },
+      });
+
+      if (!response.ok) {
+        throw new Error(`Request failed: ${response.status}`);
+      }
+
+      const { profile, activity } = await response.json();
+      renderProfile(profile);
+      renderActivity(activity.filter(item => item.visible));
+    }
+
+    function renderProfile(profile) {
+      const name = document.querySelector('[data-user-name]');
+      name.textContent = profile.displayName ?? 'Guest';
+    }
+
+    function renderActivity(items) {
+      const list = document.querySelector('[data-activity]');
+      list.replaceChildren(...items.map(item => {
+        const row = document.createElement('li');
+        row.textContent = item.description;
+        return row;
+      }));
+    }
+
+    loadDashboard('preview-user').catch(console.error);
+    """;
   }
 
   private static <T extends AbstractButton> T find(Container root, Class<T> type, String label) {
