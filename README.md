@@ -100,6 +100,7 @@ mvn clean verify
 
 Tests run without Burp. They exercise matching, file updates/binary/unreadable cases, response normalization, persistence and concurrency, plus Montoya adapter behavior using test-only mocks and Swing draft/save behavior on the EDT. These do not prove real Burp or browser interoperability.
 
+- [Immediate-response feasibility research — native spoof API, not yet implemented](docs/IMMEDIATE_RESPONSE_RESEARCH.md)
 - [Architecture and API verification](docs/ARCHITECTURE.md)
 - [Development instructions](docs/DEVELOPMENT.md)
 - [Automated test results](docs/TEST_RESULTS.md)
