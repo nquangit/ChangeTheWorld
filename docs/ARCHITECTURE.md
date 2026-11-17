@@ -1,70 +1,77 @@
-# Architecture
+# Architecture — v0.2.0
 
 ## Components
 
 | Component | Responsibility |
 |---|---|
-| `Extension` | Retained discoverable Montoya entry point; registers Proxy handlers and unload lifecycle |
-| `Rule` / `Rule.Compiled` | Immutable validated rule, exact scope, precompiled full-match regex |
-| `RuleEngine` | Atomic immutable ordered configuration snapshots, first enabled match |
-| `Content` | Swing-independent bounded file provider, raw response validation and response normalization |
-| `ProxyHandler` | Proxy-only Montoya adapter; applies once before sending; scoped request cache preparation |
-| `Configuration` / `ProjectStore` | Schema 1 JSON, aggregate limits, native project persistence; never preferences |
-| `Workspace` | Bounded background I/O queue, load/save coordinator and unload cleanup |
-| `MainPanel` | EDT source-focused split/tab workspace, collapsible rules/activity, native raw HTTP editor and Save/Discard |
-| `CodeEditor` | Swing RSyntaxTextArea editor, language/theme/gutter/folding, bounded search decoration and size-checked replacements |
-| `TrafficMenu` / `BodyDecoder` | Narrow traffic drafts, bounded decoded body export and file linkage |
-| `Diagnostics` | Thread-safe successful hit counts, 300-event ring and sanitized extension logs |
+| `Extension` | Discoverable Montoya entry point, native spoof capability check, one HTTP registration and unload cleanup |
+| `Rule` / `Rule.Compiled` | Immutable scope, execution mode, replacement source, explicit immediate metadata, precompiled full-match regex |
+| `RuleEngine` | Atomic ordered configuration snapshots; first enabled match |
+| `OverrideHttpHandler` | Strict Proxy-only filtering, request-stage ownership, native spoof, once-only upstream replacement and failure policies |
+| `PendingOverrides` | Bounded expiring response-mode decisions keyed by documented general HTTP request/response IDs |
+| `ResponseOverrides` | Stateless native message serialization, upstream body replacement and scoped request cache headers |
+| `Content` | Swing-independent bounded file provider, raw/configured header validation, immediate generation and header normalization |
+| `Configuration` / `ProjectStore` | Versioned JSON, schema-1 migration, native project persistence, no preferences |
+| `Workspace` | Ordered bounded background I/O worker, project load/save and UI lifecycle |
+| `MainPanel` / `CodeEditor` | EDT Swing source workspace, syntax editor, execution selector, metadata, Save/Discard and diagnostics |
+| `TrafficMenu` / `BodyDecoder` | Narrow traffic drafts and bounded decoded body export |
+| `Diagnostics` | Thread-safe successful hit counts, execution mode in logs, sanitized bounded activity |
 
-## Response path
+## Request and response paths
 
-1. `handleResponseReceived` returns the same response through `continueWith`.
-2. `handleResponseToBeSent` reads the initiating request's destination service/method/path, obtains the first match from one immutable snapshot and acquires one of four processing permits without waiting.
-3. `Content` checks the special-status policy, obtains replacement bytes (current file, inline UTF-8 or validated raw response), filters stale/hop-by-hop headers and determines length.
-4. The adapter uses native Montoya `withRemovedHeader`, `withStatusCode`, `withReasonPhrase`, `withBody(ByteArray)` and `withAddedHeader`. It preserves the original HTTP version and annotations. It never copies the old response body.
-5. The adapter reports the result, releases its permit, and returns the modified response. Unmatched traffic and exceptions return the exact original object. A matching-rule failure does not fall through to later rules.
+Register one `HttpHandler` via `api.http().registerHttpHandler(handler)`. Every request and response callback first checks `toolSource().isFromTool(ToolType.PROXY)`; all other tools return the exact original message via continueWith. Do not register a second Proxy response modifier.
 
-No HTTP client/server, extra listener, localhost redirect, encapsulation or Burp routing changes exist. Normal upstream network traffic is still necessary. This design avoids depending on the local-server routing used by the referenced [HTTP Mock SOCKS issue](https://github.com/LogicalTrust/BurpHttpMock/issues/8); real SOCKS interoperability is still a pending manual test.
+At request time, evaluate the engine's ordered immutable snapshot once. No match means immediate pass-through, with no retained state. A first winning upstream-mode rule is not bypassed for a later immediate rule.
 
-## Threading and lifecycle
+**Immediate mode:** read current local bytes or inline/raw configuration, normalize a complete response, construct a native HttpResponse and return `RequestToBeSentAction.spoof(response, annotations)`. No HTTP client, sidecar server, listener, localhost redirect, request encapsulation or routing changes are involved. No response-mode entry is created. A synthetic response callback therefore has nothing to consume and passes through even if the rule/configuration has since changed. Success is counted at spoof action construction, once.
 
-Network evaluation uses an `AtomicReference` to an immutable configuration plus compiled rules. Each response has private headers/bytes; shared hit counters are concurrent. Replacements are bounded to four concurrent operations, not queued. Rule table reads and mutations run on the EDT. Context extraction/decompression, export/import and native project storage run on a daemon worker with a 16-item queue. No active file watcher or polling file reader exists. Only the activity/hit UI timer runs periodically.
+**Upstream mode:** retain the selected rule and request scope under the general request's message ID, optionally strip cache/conditional/range headers for that rule, and continue the request. In `handleHttpResponseReceived`, consume that saved decision once, replace the real response body using native message methods, preserve applicable status/headers/version/annotations, and return it. Duplicate callbacks, unmatched requests, expired decisions and synthetic responses have no decision and pass through. Never re-match an in-flight response against newly edited rules.
 
-Queued save tasks are ordered. Unloading disables the engine, stops the Swing timer, cancels queued incidental operations and flushes the latest explicitly saved configuration. The executor shuts down; a non-EDT unload waits at most two seconds before interrupting. An EDT unload leaves the bounded final save to finish on the shutting-down worker. Java filesystem operations can be delayed by the OS; do not use unresponsive network-mounted files. There is no synchronous file I/O on the EDT outside Swing's standard file chooser implementation.
+This deliberately replaces the v0.1.x ProxyRequestHandler/ProxyResponseHandler registration with a general HttpHandler. The original Proxy-specific action interfaces lack native spoof. One API family owns both execution modes and supplies documented request/response ID correlation, eliminating assumptions about correlation/order between different handler families. Upstream replacement now occurs at general response-received time instead of the Proxy final-send stage; later Burp interception/rules or other extensions can still change the message. Validate interoperability manually.
 
-## Storage and limits
+## Complete response generation
 
-One versioned JSON document under `changetheworld.config.v1` stores order, states and rule content/path/configuration. Schema 1 currently rejects future versions; no speculative migrations. Gson invokes record constructors, so persisted/imported rules undergo the same validation as UI saves. Invalid configuration never partially replaces the live snapshot.
+Immediate Inline/File uses configured status (default 200), configured headers and Content-Type override. Default media types are text/plain UTF-8 for Inline and application/octet-stream for File. Raw HTTP uses its full configured message. No upstream status/header lookup occurs and no captured cookies/security headers are implicitly replayed. Users configure CORS/CSP or other desired headers explicitly, or use Raw HTTP.
 
-The provided Montoya project store isolates projects. Temporary projects use Montoya's memory store. A runtime storage failure keeps live state in memory and reports the need for a JSON backup. No project-specific data is written to preferences, a separate database or the repository. Actual JSON bytes are size checked, with conservative aggregate estimation before activation. File references are portable only when the destination machine has the same absolute paths.
+Existing content limits/normalization apply. Content-Encoding, Transfer-Encoding, stale length, validators, digests, range metadata and hop-by-hop fields are removed. UTF-8 inline/raw charsets are normalized, file bytes remain binary-safe. A single byte-count length is set, omitted for 204. Immediate HEAD constructs GET representation metadata/length but serializes no body. Status 204/205 requires empty replacement content. Full responses may be returned to conditional/range requests; 206/304 are not synthesized. CONNECT/TRACE immediate rules are rejected. Upstream mode retains its conservative HEAD/1xx/204/205/206/304 skip policy.
 
-## API verification
+Native construction uses ByteArray for the whole serialized message, preserving binary bytes and a HEAD representation length. HTTP/2 requests receive a native message with HTTP/2 version; Burp owns wire framing. Real framing/TLS/CONNECT/DNS behavior requires a live Burp test and is not proven by mocks.
 
-Verified against the actual Maven Central `montoya-api-2026.7.jar` using `javap`, and official Javadoc:
+## Failures and bounds
 
-- [ProxyResponseHandler](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/proxy/http/ProxyResponseHandler.html): received vs to-be-sent lifecycle.
-- [Proxy](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/proxy/Proxy.html): registration of request and response handlers.
-- [HttpResponse](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/http/message/responses/HttpResponse.html): immutable native response/message methods.
-- [Persistence](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/persistence/Persistence.html): project file or memory semantics for `extensionData()`.
-- [UserInterface](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/ui/UserInterface.html): suite tab/context menu/editor creation; no dedicated public select-suite-tab method.
-- [Official API source](https://github.com/PortSwigger/burp-extensions-montoya-api), [examples](https://github.com/PortSwigger/burp-extensions-montoya-api-examples), [Maven metadata](https://repo.maven.apache.org/maven2/net/portswigger/burp/extensions/montoya-api/maven-metadata.xml).
+Four content-generation/replacement operations run concurrently, with nonblocking permits. Immediate provider/normalization/capacity failures generate a generic no-store local 502. Error pages contain neither original request secrets nor file paths. If even native error construction/spoof fails, drop the request. Never fall back to upstream for an immediate failure. Logs include rule ID/name/type/mode, redacted URL, failure category and result. Upstream mode retains the original response on replacement failure.
 
-The context workflow selects the tab through standard Swing parent tab containers and focuses its draft. Burp layouts that do not expose a parent `JTabbedPane` may require selecting ChangeTheWorld manually. This avoids inventing a Montoya tab-selection method.
+Pending upstream decisions are limited to 512 entries, an estimated 64 MiB retained payload budget and 10-minute monotonic expiry. Expiration is lazy on bounded map operations; no scheduler/thread is added. A capacity/budget rejection continues the original upstream request without override and reports it. An expired response passes through. Decisions hold immutable rule references and bounded request scope; no original request/response bodies are retained. Payload estimates account conservatively for stored UTF-16 content/header strings. Reusing the same rule may be overcounted, favoring predictable limits. Entries are consumed once or cleared on unload. Rule edits/global switches affect new requests; existing saved decisions complete under their request-time rule until expiry/unload.
 
-Java 21 is inherited from the starter. Maven replaces Gradle because the user explicitly requested it. Montoya is `provided`, never shaded. Gson and RSyntaxTextArea 4.0.1 are the runtime libraries; both are relocated to avoid collisions with Burp/other extensions. RSyntaxTextArea supplies the inline code editor; native Burp raw HTTP editing remains available. Theme resources and tokenizer lookup are verified against the shaded JAR. JUnit/Mockito are test-only. Native Montoya concrete message implementations exist only inside Burp, so adapter tests use mocks and cannot certify actual HTTP/2 serialization.
+The background I/O queue remains one daemon worker with 16 slots for import/export/project data. User-file I/O never runs on Swing's EDT. Immediate file reads happen in the request callback; slow filesystem access can delay that matching response. No watcher executes or caches file content. A network filesystem can remain slow even though the HTTP server is bypassed.
 
-## Deliberate limitations
+## Runtime and lifecycle
 
-No offline mock semantics, interception of other tools, scripting, external process execution, listeners, cloud storage or routing changes. Local File is binary-safe; editable inline/raw content is UTF-8 text. Raw response headers are an intentional full replacement. Unsupported content encodings are rejected during export rather than written as misleading source files. Regex can backtrack: use simple patterns or exact matching. HTTP correctness/cache policy is detailed in README and covered by core tests; browser/proxy integration is tracked separately.
+Before any handler registration, the extension constructs an unsent local 204 and invokes the native spoof factory, verifying its action is SPOOF_RESPONSE. Missing methods, unsupported factories or mismatched actions cause an explicit update-required log and no handler registration. A new Maven API dependency cannot add functionality to an older Burp runtime; no specific earliest compatible Burp build is claimed without verification.
 
-## Source editing workspace (v0.1.1)
+Unload closes the HTTP handler, disables further processing and clears pending decisions, then closes Workspace: engine disabled, incidental I/O queue cancelled, latest explicitly saved configuration flushed and worker shut down. The Swing timer, editor parser/folding/caret resources and look-and-feel listener are released. In-flight callback operations may finish; Burp handles registration disposal when unloading.
 
-The response editor and matching form occupy separate tabs. A narrow ordered rule list renders all scope fields on multiple lines. The activity drawer starts closed. Focus mode hides both auxiliary areas; the view controls preserve their previous selections when focus mode ends. UI visibility and editor theme/language overrides are session-local, while rule storage remains schema 1.
+## Persistence and upgrade
 
-RSyntaxTextArea is a Swing library with a [BSD 3-Clause license](https://github.com/bobbylight/RSyntaxTextArea). It is bundled by Maven; no script engine, web view or process execution is introduced. Search is explicit rather than run on each keypress. Up to 500 matches are decorated for buffers <= 2 MiB. Larger buffers retain current-selection search; caret token occurrence highlighting stops above 1 MiB. Replace all builds and validates an output buffer before an atomic undoable edit, with the existing 16 MiB UTF-8 limit. Regex remains trusted user input without a timeout.
+Schema **2** persists executionMode, responseStatus and responseHeaders alongside existing fields. Schema 1 parses through validated immutable constructors with absent execution fields defaulting to upstream response, 200 and empty headers. Configuration payloads are normalized to schema 2 before saving/export. The stable existing project key `changetheworld.config.v1` is intentionally retained to discover old data: the key name is not the payload schema. Unsupported future schemas fail without partially activating rules. Gson record construction validates imported and restored fields.
 
-Theme loading reads small bundled classpath resources. This does not read user/project files. The look-and-feel listener is removed on unload and occurrence highlighting, folding/parser timers and caret blinking are stopped.
+Project isolation and temporary-project memory fallback remain native Montoya extensionData semantics; no global preferences/database. Older extension versions reject schema 2, so export schema-1 backups before upgrading if downgrade is needed. Hit counts, activity, editor palette and panel layout remain session-local.
 
-## Rule row sizing (v0.1.2)
+## API verification and dependencies
 
-Montoya applies Burp's component theme after the panel constructor. A four-line renderer must not depend on a one-time JTable row-height setting: a subsequent single-line default can squeeze its labels into a few pixels each. `RuleTable` clamps both global and per-row height setters to a minimum computed from the current font metrics, four lines, layout gaps, padding and row margin (at least 88 logical pixels). Font changes recompute that minimum. `RuleCell` derives all label fonts from the live table font on each render. The invariant therefore holds during initial styling, later theme/UI refreshes and font scaling. Regression tests exercise the reset rather than only the constructor's default layout.
+Checked against the actual Maven Central montoya-api-2026.7.jar using javap/compilation and official sources:
+
+- [RequestToBeSentAction](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/http/handler/RequestToBeSentAction.html): spoof suppresses the HTTP request and supplies the response.
+- [HttpHandler](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/http/handler/HttpHandler.html): request-before-send and response-received lifecycle.
+- [HttpRequestToBeSent](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/http/handler/HttpRequestToBeSent.html): corresponding response has an identical message ID.
+- [ToolSource](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/core/ToolSource.html): explicit tool filtering.
+- [HttpResponse](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/http/message/responses/HttpResponse.html): native binary message and immutable modification APIs.
+- [Persistence](https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/persistence/Persistence.html): project-file or memory storage.
+
+Java 21 / Maven; Montoya is provided, not bundled. Gson 2.13.2 and RSyntaxTextArea 4.0.1 are bundled privately/relocated. JUnit and Mockito are test-only. Theme resources and tokenizer lookup are checked against the shaded JAR. No legacy Burp API or unsupported internal method is used. See [research](IMMEDIATE_RESPONSE_RESEARCH.md) for the discovery and alternatives; README and this document describe the delivered implementation.
+
+## UI and limitations
+
+Response/Match tabs preserve editor height. Execution choice is visible on the Response tab; immediate Inline/File status/headers appear in Match & options. Raw mode keeps Burp's native full HTTP editor. Rule rows display Immediate for that mode and enforce the font-aware four-line height invariant across Burp theme resets. The collapsible sidebar/activity and source syntax/search/replace features remain intact.
+
+Browser-to-Burp TLS and trust must work. Unmatched requests still depend on their servers. Browser cache/service workers may skip Burp entirely. The API suppresses the HTTP request, but exact runtime connection preparation, Proxy history display and interaction with other extensions remain live-test requirements. There is no scripting, cloud sync, external process execution, extra listener or independent proxy infrastructure.

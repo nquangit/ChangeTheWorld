@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 — 2026-11-17
+
+- Added per-rule Respond immediately execution through Montoya's native request-stage spoof action: matching HTTP requests are suppressed without a helper server or extra port.
+- Added configurable immediate Inline/File status and response headers, with explicit MIME defaults; Raw HTTP retains complete message editing.
+- Immediate failures return a generic local no-store 502, with no upstream fallback; if native response construction fails, drop rather than leak the request.
+- Centralized both execution modes in one HttpHandler filtered strictly to Proxy traffic. Response-mode decisions are captured at request time and consumed once using documented HTTP message IDs, avoiding cross-API callback ordering and duplicate processing.
+- Bounded pending decisions by count, retained payload estimate and TTL; clear on unload.
+- Migrated schema 1 to schema 2 while retaining old rules in upstream mode and the existing project storage key. Added a startup native-factory capability check.
+- Added immediate content/action, migration, failure, resource-bound and in-flight rule-edit regressions. Live Burp networking tests remain pending.
+
 ## 0.1.2 — 2026-11-16
 
 - Fixed overlapping/clipped rule text after Burp applies single-line table theme defaults.

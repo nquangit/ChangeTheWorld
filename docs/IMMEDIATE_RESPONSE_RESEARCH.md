@@ -1,6 +1,6 @@
 # Immediate responses without upstream — feasibility research
 
-Date: 2026-11-17 (UTC+07:00). Status: API verified, compile-only probe passed; **not yet integrated or tested in live Burp**. The current installable v0.1.2 still waits for upstream.
+Date: 2026-11-17 (UTC+07:00). Historical research status: API verified and compile-only probe passed. **Implemented in v0.2.0** using a single general HttpHandler for both execution modes to avoid cross-family callback ordering. Existing v0.1.2 behavior described below is historical; live Burp integration tests remain pending. See README and ARCHITECTURE.md for the delivered behavior.
 
 ## Finding and correction
 
@@ -86,4 +86,4 @@ Unit tests and the compile probe establish API/type-level feasibility. They do n
 | Replacing an eventual Burp error page | Still waits for failure and may not enter the needed callback; does not solve the problem |
 | Private reflection/internal Burp API | Unnecessary with supported spoof functionality available |
 
-**Conclusion:** a supported native implementation path exists within Montoya 2026.7. It preserves the no-extra-server/no-extra-port/no-extra-request constraints while requiring a new general HttpHandler registration with strict Proxy filtering, explicit immediate response metadata and deliberate failure/duplicate-processing policies. Research does not change the v0.1.2 JAR's behavior.
+**Conclusion:** a supported native implementation path exists within Montoya 2026.7. It preserves the no-extra-server/no-extra-port/no-extra-request constraints while requiring a new general HttpHandler registration with strict Proxy filtering, explicit immediate response metadata and deliberate failure/duplicate-processing policies. This research preceded the v0.2.0 implementation; v0.1.2 itself remains unchanged.

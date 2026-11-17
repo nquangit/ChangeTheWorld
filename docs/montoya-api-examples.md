@@ -1,17 +1,15 @@
-# Montoya integration used here
-
-Actual verified API patterns for 2026.7:
+# Montoya integration used here (2026.7)
 
 ```java
-api.proxy().registerResponseHandler(handler);
-api.proxy().registerRequestHandler(handler);
+// One handler owns both modes; filter toolSource to ToolType.PROXY in every callback.
+api.http().registerHttpHandler(handler);
 api.userInterface().registerSuiteTab("ChangeTheWorld", panel);
 api.userInterface().registerContextMenuItemsProvider(provider);
 api.userInterface().createHttpResponseEditor();
-api.persistence().extensionData().setString("changetheworld.config.v1", json);
-api.extension().registerUnloadingHandler(workspace::close);
+api.persistence().extensionData().setString("changetheworld.config.v1", schema2Json);
+api.extension().registerUnloadingHandler(() -> { handler.close(); workspace.close(); });
 ```
 
-Use `ProxyResponseReceivedAction.continueWith(original)` during receive and apply replacements only in `handleResponseToBeSent`, returning `ProxyResponseToBeSentAction.continueWith(response)`. Do not modify both callbacks.
+A request-stage immediate match returns `RequestToBeSentAction.spoof(response, request.annotations())`. An upstream match retains a bounded decision keyed by the general HTTP message ID and returns `RequestToBeSentAction.continueWith(request, request.annotations())`. Only the matching general response callback consumes that decision and applies the upstream replacement. Unmatched/synthetic/duplicate responses pass through; they never re-evaluate new rules.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for official references and verification. The prior starter examples contained outdated overloads; the implementation and this document use signatures checked against the 2026.7 artifact.
+v0.1.x used ProxyResponseHandler. Those Proxy request action interfaces do not expose spoof; the v0.2.0 general HttpHandler architecture avoids coupling the two callback families. See [ARCHITECTURE.md](ARCHITECTURE.md) for official sources, lifecycle, failure policies and bounds.

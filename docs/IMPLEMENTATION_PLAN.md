@@ -7,3 +7,7 @@ Inspection: starter contains a default-package Montoya entry point, Java 21, Gra
 3. Add automated regression coverage and integration checklist; document policies, install/use/build instructions and JavaScript file workflow. Run Maven clean verify and inspect distributable for excluded Montoya classes. Commit validated milestones.
 
 Confirmed Maven Central release metadata: 2026.7. Runtime dependency: Gson only, relocated inside shaded JAR. JUnit and Mockito are test-only.
+
+## v0.2.0 follow-up — immediate request-stage responses
+
+The user authorized implementing the researched native spoof API. Implemented an explicit per-rule execution mode, schema-1 migration, complete immediate metadata, local-error/no-upstream-fallback policy, one Proxy-filtered general HTTP owner, bounded request-stage decisions and unload cleanup. This supersedes the initial ProxyResponseHandler architecture because it cannot synthesize request-stage responses. Automated tests and shaded-JAR checks are recorded in TEST_RESULTS.md; live Burp networking checks remain pending in MANUAL_TESTS.md.

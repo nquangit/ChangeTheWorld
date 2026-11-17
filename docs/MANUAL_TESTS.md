@@ -7,6 +7,15 @@ Record Burp edition/version, JVM/OS, browser/version, target, HTTP protocol, pro
 | Check | Procedure and expected result | Status |
 |---|---|---|
 | Installation | Load shaded JAR; tab/menu appear; no initialization errors | Pending |
+| Runtime capability | Load in a Burp with spoof support; in an unsupported runtime, explicit update-required error and no traffic handlers | Pending |
+| Slow upstream / immediate | Serve an authorized endpoint with a long delay; immediate rule returns local bytes promptly, endpoint records zero matching HTTP requests | Pending |
+| Stopped upstream | Stop the authorized application; immediate rule still returns configured content. Record any DNS/connect/TLS preparation behavior | Pending |
+| Immediate HTTPS/H2/routing | Repeat immediate mode on HTTPS/H1/H2 and with SOCKS/upstream proxy on/off; inspect endpoint logs and connection behavior separately | Pending |
+| Immediate file failure | Missing/unreadable/oversized file returns local no-store 502 with no path disclosure and zero upstream request; capacity failure behaves the same | Pending |
+| Immediate metadata | Inline/File configurable status, MIME, CORS/CSP; Raw configured status/headers; no implicit captured cookie replay | Pending |
+| Immediate HEAD/range | HEAD has representation length with no body; range/conditional request receives configured full response | Pending |
+| Execution mode migration | Upgrade schema-1 project and import backup: old rules remain upstream mode; mode/status/headers Save/Discard/duplicate/reload work | Pending |
+| Single request ownership | Change mode/rule/enable while traffic is in flight; immediate response is never reprocessed, upstream decision applied once | Pending |
 | Embedded browser | Create inline rule from History; save, reload; edited body and hit counter agree | Pending |
 | External Chromium | Use existing Burp Proxy; repeat inline and file overrides | Pending |
 | HTTP | Exact HTTP rule modifies only the selected scheme/host/port/method/path | Pending |
@@ -22,8 +31,8 @@ Record Burp edition/version, JVM/OS, browser/version, target, HTTP protocol, pro
 | Compressed export | gzip/zlib deflate export becomes source bytes; br export refuses safely with explanation | Pending |
 | Rule priority | Two matching rules; first enabled wins; moving/toggling changes outcome | Pending |
 | Queries and scope | Query toggle, regex full matches, method/port mismatch; unrelated host remains unchanged | Pending |
-| Fail-open | Delete/chmod/oversize selected file; original response returned and error shown; no second rule applied | Pending |
-| Status policy | HEAD and original 1xx/204/205/206/304 unchanged, diagnostic skip; normal 200 raw override supports an empty 204 without length | Pending |
+| Upstream-mode fail-open | Delete/chmod/oversize selected file; original response returned and error shown; no second rule applied | Pending |
+| Upstream-mode status policy | HEAD and original 1xx/204/205/206/304 unchanged, diagnostic skip; normal 200 raw override supports an empty 204 without length | Pending |
 | Cache setting | Only matching no-cache rule removes conditional/range headers; cookies/Authorization preserved | Pending |
 | Security headers | Inline/File retains CSP/Set-Cookie; no automatic unrelated security header removal | Pending |
 | Other tools | Matching request sent from Repeater/Intruder/Scanner remains untouched | Pending |
