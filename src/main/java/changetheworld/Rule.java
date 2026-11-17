@@ -21,7 +21,63 @@ public record Rule(
     String content,
     String file,
     String contentType,
-    boolean noCache) {
+    boolean noCache,
+    ExecutionMode executionMode,
+    int responseStatus,
+    String responseHeaders) {
+  public enum ExecutionMode {
+    UPSTREAM_RESPONSE("Replace upstream response"),
+    IMMEDIATE("Respond immediately");
+    private final String label;
+
+    ExecutionMode(String label) {
+      this.label = label;
+    }
+
+    @Override
+    public String toString() {
+      return label;
+    }
+  }
+
+  /** Source compatibility and migration defaults for rules created before schema 2. */
+  public Rule(
+      UUID id,
+      boolean enabled,
+      String name,
+      String protocol,
+      String host,
+      int port,
+      String method,
+      String path,
+      boolean matchQuery,
+      MatchMode mode,
+      OverrideType type,
+      String content,
+      String file,
+      String contentType,
+      boolean noCache) {
+    this(
+        id,
+        enabled,
+        name,
+        protocol,
+        host,
+        port,
+        method,
+        path,
+        matchQuery,
+        mode,
+        type,
+        content,
+        file,
+        contentType,
+        noCache,
+        ExecutionMode.UPSTREAM_RESPONSE,
+        200,
+        "");
+  }
+
   public enum MatchMode {
     EXACT,
     REGEX
@@ -34,6 +90,11 @@ public record Rule(
   }
 
   public Rule {
+    executionMode = Objects.requireNonNullElse(executionMode, ExecutionMode.UPSTREAM_RESPONSE);
+    if (responseStatus == 0) responseStatus = 200;
+    responseHeaders = Objects.requireNonNullElse(responseHeaders, "");
+    Content.validateResponseStatus(responseStatus);
+    Content.parseHeaders(responseHeaders);
     Objects.requireNonNull(id, "Rule ID");
     Objects.requireNonNull(mode, "Matching mode");
     Objects.requireNonNull(type, "Override type");
@@ -64,6 +125,8 @@ public record Rule(
       throw new IllegalArgumentException("Content exceeds 16 MiB");
     if (type == OverrideType.LOCAL_FILE && (file.isBlank() || !Path.of(file).isAbsolute()))
       throw new IllegalArgumentException("Select an absolute file path");
+    if (executionMode == ExecutionMode.IMMEDIATE && Set.of("CONNECT", "TRACE").contains(method))
+      throw new IllegalArgumentException("Immediate rules do not support CONNECT or TRACE");
     if (type == OverrideType.RAW_HTTP_RESPONSE) Content.parseRaw(content);
   }
 
@@ -95,7 +158,10 @@ public record Rule(
         content,
         file,
         contentType,
-        noCache);
+        noCache,
+        executionMode,
+        responseStatus,
+        responseHeaders);
   }
 
   public Rule withEnabled(boolean value) {
@@ -114,7 +180,32 @@ public record Rule(
         content,
         file,
         contentType,
-        noCache);
+        noCache,
+        executionMode,
+        responseStatus,
+        responseHeaders);
+  }
+
+  public Rule withExecution(ExecutionMode execution, int status, String headers) {
+    return new Rule(
+        id,
+        enabled,
+        name,
+        protocol,
+        host,
+        port,
+        method,
+        path,
+        matchQuery,
+        mode,
+        type,
+        content,
+        file,
+        contentType,
+        noCache,
+        execution,
+        status,
+        headers);
   }
 
   public record Compiled(Rule rule, Pattern hostPattern, Pattern pathPattern) {

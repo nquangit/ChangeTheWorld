@@ -4,31 +4,33 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import burp.api.montoya.core.ByteArray;
+import burp.api.montoya.core.ToolSource;
+import burp.api.montoya.core.ToolType;
 import burp.api.montoya.http.HttpService;
+import burp.api.montoya.http.handler.*;
 import burp.api.montoya.http.message.HttpHeader;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.http.message.responses.HttpResponse;
 import burp.api.montoya.logging.Logging;
 import burp.api.montoya.persistence.PersistedObject;
-import burp.api.montoya.proxy.http.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
 import org.mockito.ArgumentCaptor;
 
-class ProxyHandlerTest {
+class UpstreamHandlerTest {
   @org.junit.jupiter.api.io.TempDir java.nio.file.Path temp;
   RuleEngine engine;
   Diagnostics diagnostics;
-  ProxyHandler handler;
-  InterceptedResponse response;
-  HttpRequest request;
+  OverrideHttpHandler handler;
+  HttpResponseReceived response;
+  HttpRequestToBeSent request;
 
   @BeforeEach
   void setup() {
     engine = new RuleEngine();
     diagnostics = new Diagnostics(mock(Logging.class));
-    handler = new ProxyHandler(engine, diagnostics);
-    request = mock(HttpRequest.class);
+    handler = new OverrideHttpHandler(engine, diagnostics);
+    request = mock(HttpRequestToBeSent.class);
     HttpService service = mock(HttpService.class);
     when(service.secure()).thenReturn(true);
     when(service.host()).thenReturn("example.test");
@@ -37,8 +39,11 @@ class ProxyHandlerTest {
     when(request.method()).thenReturn("GET");
     when(request.path()).thenReturn("/app.js?v=1");
     when(request.headers()).thenReturn(List.of());
-    response = mock(InterceptedResponse.class);
-    when(response.initiatingRequest()).thenReturn(request);
+    response = mock(HttpResponseReceived.class);
+    ToolSource source = mock(ToolSource.class);
+    when(source.isFromTool(ToolType.PROXY)).thenReturn(true);
+    when(request.toolSource()).thenReturn(source);
+    when(response.toolSource()).thenReturn(source);
     when(response.statusCode()).thenReturn((short) 200);
     when(response.reasonPhrase()).thenReturn("OK");
     var headers =
@@ -62,7 +67,7 @@ class ProxyHandlerTest {
 
   @Test
   void unmatchedIsSameInstance() {
-    assertSame(response, handler.apply(response));
+    assertSame(response, apply());
     verify(response, never()).withBody(any(ByteArray.class));
     verify(response, never()).body();
   }
@@ -70,8 +75,24 @@ class ProxyHandlerTest {
   @Test
   void localFailureIsSameInstance() {
     use(CoreTest.local(temp.resolve("missing-ctw-file")));
-    assertSame(response, handler.apply(response));
+    assertSame(response, apply());
     assertTrue(diagnostics.events().getFirst().contains("result=failure"));
+  }
+
+  HttpResponse apply() {
+    try (var requests = mockStatic(RequestToBeSentAction.class);
+        var responses = mockStatic(ResponseReceivedAction.class)) {
+      handler.handleHttpRequestToBeSent(request);
+      var result = mock(ResponseReceivedAction.class);
+      responses
+          .when(() -> ResponseReceivedAction.continueWith(any(HttpResponse.class), any()))
+          .thenAnswer(
+              call -> {
+                when(result.response()).thenReturn(call.getArgument(0));
+                return result;
+              });
+      return handler.handleHttpResponseReceived(response).response();
+    }
   }
 
   @Test
@@ -81,17 +102,10 @@ class ProxyHandlerTest {
     HttpResponse modified = mock(HttpResponse.class, RETURNS_SELF);
     when(response.withBody(any(ByteArray.class))).thenReturn(modified);
     ByteArray bytes = mock(ByteArray.class);
-    try (var factory = mockStatic(ByteArray.class);
-        var received = mockStatic(ProxyResponseReceivedAction.class);
-        var sent = mockStatic(ProxyResponseToBeSentAction.class)) {
+    try (var factory = mockStatic(ByteArray.class)) {
       factory.when(() -> ByteArray.byteArray(any(byte[].class))).thenReturn(bytes);
-      handler.handleResponseReceived(response);
-      assertEquals(0, diagnostics.hits(rule.id()));
-      received.verify(
-          () -> ProxyResponseReceivedAction.continueWith(response, response.annotations()));
-      handler.handleResponseToBeSent(response);
+      assertSame(modified, apply());
       assertEquals(1, diagnostics.hits(rule.id()));
-      sent.verify(() -> ProxyResponseToBeSentAction.continueWith(modified, response.annotations()));
       verify(response).withBody(bytes);
       verify(modified).withAddedHeader("Content-Length", "6");
       verify(modified).withAddedHeader("Set-Cookie", "session=retained");
@@ -104,7 +118,7 @@ class ProxyHandlerTest {
   void unexpectedApiErrorFailsOpen() {
     use(CoreTest.rule());
     when(response.headers()).thenThrow(new IllegalStateException("API unavailable"));
-    assertSame(response, handler.apply(response));
+    assertSame(response, apply());
   }
 
   @Test
@@ -116,7 +130,7 @@ class ProxyHandlerTest {
             header("Range", "bytes=0-10"));
     when(request.headers()).thenReturn(headers);
     use(CoreTest.rule());
-    assertSame(request, handler.prepare(request));
+    assertSame(request, prepare());
     Rule r = CoreTest.rule();
     use(
         new Rule(
@@ -137,13 +151,30 @@ class ProxyHandlerTest {
             true));
     HttpRequest modified = mock(HttpRequest.class, RETURNS_SELF);
     when(request.withRemovedHeader(anyString())).thenReturn(modified);
-    assertSame(modified, handler.prepare(request));
+    assertSame(modified, prepare());
     verify(request).withRemovedHeader("If-None-Match");
     verify(modified).withRemovedHeader("Range");
     verify(modified, never()).withRemovedHeader("Authorization");
     verify(modified).withAddedHeader("Cache-Control", "no-cache");
     when(request.path()).thenReturn("/unmatched");
-    assertSame(request, handler.prepare(request));
+    assertSame(request, prepare());
+  }
+
+  HttpRequest prepare() {
+    try (var actions = mockStatic(RequestToBeSentAction.class)) {
+      var result = mock(RequestToBeSentAction.class);
+      actions
+          .when(() -> RequestToBeSentAction.continueWith(any(HttpRequest.class), any()))
+          .thenAnswer(
+              call -> {
+                when(result.request()).thenReturn(call.getArgument(0));
+                return result;
+              });
+      // Use a fresh transaction ID on every request.
+      int nextId = request.messageId() + 1;
+      when(request.messageId()).thenReturn(nextId);
+      return handler.handleHttpRequestToBeSent(request).request();
+    }
   }
 
   @Test

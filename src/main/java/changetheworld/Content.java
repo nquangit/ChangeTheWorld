@@ -50,19 +50,8 @@ public final class Content {
       throw new IllegalArgumentException("Invalid HTTP status line");
     String[] status = lines[0].split(" ", 3);
     int code = Integer.parseInt(status[1]);
-    List<Header> headers = new ArrayList<>();
-    for (int i = 1; i < lines.length; i++) {
-      int colon = lines[i].indexOf(':');
-      if (colon < 1 || !lines[i].substring(0, colon).matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+"))
-        throw new IllegalArgumentException("Invalid HTTP header name");
-      String name = lines[i].substring(0, colon), value = lines[i].substring(colon + 1).trim();
-      if (value.chars().anyMatch(c -> (c < 32 && c != 9) || c == 127))
-        throw new IllegalArgumentException("Invalid HTTP header value");
-      if (Set.of("content-encoding", "transfer-encoding").contains(name.toLowerCase(Locale.ROOT)))
-        throw new IllegalArgumentException(
-            "Raw editor expects an uncompressed, unchunked body; remove encoding headers");
-      headers.add(new Header(name, value));
-    }
+    List<Header> headers =
+        parseHeaders(String.join("\n", Arrays.copyOfRange(lines, 1, lines.length)));
     // Normalize only the header section; preserve the body exactly, including its CRLFs.
     byte[] body = text.substring(boundary + width).getBytes(StandardCharsets.UTF_8);
     if ((code < 200 || code == 204 || code == 205 || code == 304 || code == 206)
@@ -75,6 +64,83 @@ public final class Content {
     if (headers.stream().anyMatch(h -> h.name.equalsIgnoreCase("Content-Range")))
       throw new IllegalArgumentException("Raw partial-content responses are unsupported");
     return new Response(code, status.length == 3 ? status[2] : "", headers, body);
+  }
+
+  public static void validateResponseStatus(int code) {
+    if (code < 200 || code > 599 || code == 206 || code == 304)
+      throw new IllegalArgumentException(
+          "Use status 200..599 excluding partial 206 and conditional 304");
+  }
+
+  public static List<Header> parseHeaders(String text) {
+    if (text == null || text.isBlank()) return List.of();
+    if (text.length() > 65536) throw new IllegalArgumentException("Response headers exceed 64 KiB");
+    List<Header> result = new ArrayList<>();
+    for (String line : text.replace("\r\n", "\n").split("\n", -1)) {
+      if (line.isEmpty()) continue;
+      int colon = line.indexOf(':');
+      if (colon < 1 || !line.substring(0, colon).matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+"))
+        throw new IllegalArgumentException("Invalid HTTP header name");
+      String name = line.substring(0, colon), value = line.substring(colon + 1);
+      if (value.chars().anyMatch(c -> (c < 32 && c != 9) || c == 127))
+        throw new IllegalArgumentException("Invalid HTTP header value");
+      if (Set.of("content-encoding", "transfer-encoding", "content-range")
+          .contains(name.toLowerCase(Locale.ROOT)))
+        throw new IllegalArgumentException(
+            "Use an uncompressed full response without encoding or range headers");
+      result.add(new Header(name, value.trim()));
+    }
+    return List.copyOf(result);
+  }
+
+  public static Response immediate(Rule rule, Rule.Request request) throws IOException {
+    Response result;
+    // HEAD uses GET representation metadata, but no message body is serialized.
+    Rule.Request representation =
+        new Rule.Request(request.protocol(), request.host(), request.port(), "GET", request.path());
+    if (rule.type() == Rule.OverrideType.RAW_HTTP_RESPONSE) {
+      result = replace(rule, representation, new Response(200, "OK", List.of(), new byte[0]));
+    } else {
+      List<Header> headers = new ArrayList<>(parseHeaders(rule.responseHeaders()));
+      if (rule.contentType().isBlank()
+          && headers.stream().noneMatch(h -> h.name.equalsIgnoreCase("Content-Type")))
+        headers.add(
+            new Header(
+                "Content-Type",
+                rule.type() == Rule.OverrideType.INLINE_BODY
+                    ? "text/plain; charset=utf-8"
+                    : "application/octet-stream"));
+      result = replace(rule, representation, new Response(200, "OK", headers, new byte[0]));
+      int status = rule.responseStatus();
+      if ((status == 204 || status == 205) && result.body.length > 0)
+        throw new IOException("Bodyless status requires empty replacement content");
+      var normalized = new ArrayList<>(result.headers);
+      if (status == 204) normalized.removeIf(h -> h.name.equalsIgnoreCase("Content-Length"));
+      result = new Response(status, reason(status), normalized, result.body);
+    }
+    if (request.method().equalsIgnoreCase("HEAD"))
+      result = new Response(result.status, result.reason, result.headers, new byte[0]);
+    return result;
+  }
+
+  private static String reason(int status) {
+    return switch (status) {
+      case 200 -> "OK";
+      case 201 -> "Created";
+      case 202 -> "Accepted";
+      case 204 -> "No Content";
+      case 205 -> "Reset Content";
+      case 301 -> "Moved Permanently";
+      case 302 -> "Found";
+      case 400 -> "Bad Request";
+      case 401 -> "Unauthorized";
+      case 403 -> "Forbidden";
+      case 404 -> "Not Found";
+      case 500 -> "Internal Server Error";
+      case 502 -> "Bad Gateway";
+      case 503 -> "Service Unavailable";
+      default -> "";
+    };
   }
 
   public static final Set<String> STALE =

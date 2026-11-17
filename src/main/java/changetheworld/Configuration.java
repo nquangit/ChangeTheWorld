@@ -7,13 +7,19 @@ public record Configuration(int schemaVersion, boolean enabled, boolean debug, L
   public static final int MAX_JSON = 32 * 1024 * 1024;
   private static final Gson JSON =
       new GsonBuilder()
+          .registerTypeAdapter(
+              Rule.ExecutionMode.class,
+              (JsonDeserializer<Rule.ExecutionMode>)
+                  (value, type, context) -> Rule.ExecutionMode.valueOf(value.getAsString()))
           .setStrictness(Strictness.STRICT)
           .setPrettyPrinting()
           .disableHtmlEscaping()
           .create();
 
   public Configuration {
-    if (schemaVersion != 1) throw new IllegalArgumentException("Unsupported configuration schema");
+    if (schemaVersion != 1 && schemaVersion != 2)
+      throw new IllegalArgumentException("Unsupported configuration schema");
+    schemaVersion = 2;
     if (rules == null || rules.size() > 500)
       throw new IllegalArgumentException("Configuration allows at most 500 rules");
     rules = List.copyOf(rules);
@@ -29,7 +35,8 @@ public record Configuration(int schemaVersion, boolean enabled, boolean debug, L
               rule.path(),
               rule.content(),
               rule.file(),
-              rule.contentType())) estimatedSize += escapedSize(value);
+              rule.contentType(),
+              rule.responseHeaders())) estimatedSize += escapedSize(value);
       estimatedSize += 1024;
       if (estimatedSize > MAX_JSON)
         throw new IllegalArgumentException("Configuration exceeds 32 MiB");
@@ -49,7 +56,7 @@ public record Configuration(int schemaVersion, boolean enabled, boolean debug, L
   }
 
   public static Configuration empty() {
-    return new Configuration(1, true, false, List.of());
+    return new Configuration(2, true, false, List.of());
   }
 
   public String toJson() {

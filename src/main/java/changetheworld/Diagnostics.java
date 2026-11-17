@@ -39,6 +39,8 @@ public final class Diagnostics {
             + clean(request.safeUrl())
             + " type="
             + rule.type()
+            + " execution="
+            + rule.executionMode().name()
             + " result="
             + (success ? "success" : "failure")
             + (reason == null ? "" : " reason=" + clean(reason));

@@ -27,6 +27,12 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private final JComboBox<String> protocol = new JComboBox<>(new String[] {"https", "http"});
   private final JSpinner port = new JSpinner(new SpinnerNumberModel(443, 1, 65535, 1));
   private final JComboBox<Rule.MatchMode> mode = new JComboBox<>(Rule.MatchMode.values());
+  private final JComboBox<Rule.ExecutionMode> execution =
+      new JComboBox<>(Rule.ExecutionMode.values());
+  private final JSpinner responseStatus = new JSpinner(new SpinnerNumberModel(200, 200, 599, 1));
+  private final JTextArea responseHeaders = new JTextArea(5, 40);
+  private final JPanel responseMetadata = new JPanel(new GridBagLayout());
+  private final JLabel executionHint = new JLabel();
   private final JComboBox<Rule.OverrideType> type = new JComboBox<>(Rule.OverrideType.values());
   private final JCheckBox enabled = new JCheckBox("Rule enabled", true),
       query = new JCheckBox("Match query string", true),
@@ -192,7 +198,20 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     mime.add(contentType, BorderLayout.CENTER);
     contentType.setToolTipText("Leave blank to preserve the original media type");
     responseOptions.add(mime, BorderLayout.CENTER);
-    response.add(responseOptions, BorderLayout.NORTH);
+    JPanel executionRow = new JPanel(new BorderLayout(10, 0));
+    JPanel executionChoice = new JPanel(new BorderLayout(6, 0));
+    executionChoice.add(new JLabel("Execution"), BorderLayout.WEST);
+    executionChoice.add(execution, BorderLayout.CENTER);
+    executionRow.add(executionChoice, BorderLayout.WEST);
+    executionRow.add(executionHint, BorderLayout.CENTER);
+    executionRow.setBorder(BorderFactory.createEmptyBorder(5, 4, 0, 4));
+    execution.setName("rule.execution");
+    responseStatus.setName("rule.responseStatus");
+    responseHeaders.setName("rule.responseHeaders");
+    JPanel responseTop = new JPanel(new BorderLayout());
+    responseTop.add(executionRow, BorderLayout.NORTH);
+    responseTop.add(responseOptions, BorderLayout.SOUTH);
+    response.add(responseTop, BorderLayout.NORTH);
     response.add(cards, BorderLayout.CENTER);
     type.setRenderer(
         new DefaultListCellRenderer() {
@@ -288,15 +307,18 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     for (JTextField f : List.of(name, host, method, path, file, contentType))
       f.getDocument().addDocumentListener(listener);
     inline.getDocument().addDocumentListener(listener);
-    for (var box : List.of(protocol, mode, type))
+    responseHeaders.getDocument().addDocumentListener(listener);
+    for (var box : List.of(protocol, mode, type, execution))
       box.addActionListener(
           e -> {
+            updateExecutionControls();
             changed();
             ((CardLayout) cards.getLayout())
                 .show(cards, ((Rule.OverrideType) type.getSelectedItem()).name());
           });
     for (var box : List.of(enabled, query, cache)) box.addActionListener(e -> changed());
     port.addChangeListener(e -> changed());
+    responseStatus.addChangeListener(e -> changed());
     table
         .getSelectionModel()
         .addListSelectionListener(
@@ -343,7 +365,15 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     host.setToolTipText("Exact hostname, or a full-match Java regex in REGEX mode");
     path.setToolTipText("Case-sensitive path; regex applies to the full path in REGEX mode");
     JPanel wrapper = new JPanel(new BorderLayout());
-    wrapper.add(fields, BorderLayout.NORTH);
+    field(responseMetadata, 0, "Response status", responseStatus);
+    responseHeaders.setFont(work.api.userInterface().currentEditorFont());
+    responseHeaders.setToolTipText(
+        "One header per line. Use Raw HTTP response for complete status/header/body control.");
+    field(responseMetadata, 1, "Response headers", new JScrollPane(responseHeaders));
+    JPanel optionsFields = new JPanel(new BorderLayout());
+    optionsFields.add(fields, BorderLayout.NORTH);
+    optionsFields.add(responseMetadata, BorderLayout.CENTER);
+    wrapper.add(optionsFields, BorderLayout.NORTH);
     JTextArea help =
         new JTextArea(
             "Scope is always restricted by protocol, destination port and HTTP method.\n"
@@ -413,6 +443,21 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     scope.setText(text);
     scope.setToolTipText(text);
     sourceEditor.setContentHint(contentType.getText(), path.getText());
+  }
+
+  private void updateExecutionControls() {
+    boolean immediate = execution.getSelectedItem() == Rule.ExecutionMode.IMMEDIATE;
+    responseMetadata.setVisible(
+        immediate && type.getSelectedItem() != Rule.OverrideType.RAW_HTTP_RESPONSE);
+    executionHint.setText(
+        immediate
+            ? "No upstream HTTP request · local errors return 502"
+            : "Wait for upstream response, then replace");
+    contentType.setToolTipText(
+        immediate
+            ? "Inline defaults to text/plain; Local File defaults to application/octet-stream"
+            : "Leave blank to preserve the original media type");
+    revalidate();
   }
 
   public void applyEditorTheme() {
@@ -513,7 +558,10 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       title.setText(r.name());
       target.setText(r.method() + "  " + r.host() + ":" + r.port());
       requestPath.setText(r.path());
-      kind.setText(typeName(r.type()) + " · " + r.mode());
+      kind.setText(
+          typeName(r.type())
+              + " · "
+              + (r.executionMode() == Rule.ExecutionMode.IMMEDIATE ? "Immediate" : r.mode()));
       setToolTipText(r.protocol() + "://" + r.host() + ":" + r.port() + r.path());
       return this;
     }
@@ -619,6 +667,10 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       enabled.setSelected(r.enabled());
       query.setSelected(r.matchQuery());
       cache.setSelected(r.noCache());
+      execution.setSelectedItem(r.executionMode());
+      responseStatus.setValue(r.responseStatus());
+      responseHeaders.setText(r.responseHeaders());
+      updateExecutionControls();
       sourceEditor.setSource(
           r.type() == Rule.OverrideType.INLINE_BODY ? r.content() : "", r.contentType(), r.path());
       raw.setResponse(
@@ -661,7 +713,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
 
   private void replaceRules(List<Rule> rules) {
     try {
-      var c = new Configuration(1, global.isSelected(), debug.isSelected(), rules);
+      var c = new Configuration(2, global.isSelected(), debug.isSelected(), rules);
       work.update(c);
       model.fireTableDataChanged();
       updateRuleCount();
@@ -691,14 +743,17 @@ public final class MainPanel extends JPanel implements AutoCloseable {
               content,
               file.getText(),
               contentType.getText(),
-              cache.isSelected());
+              cache.isSelected(),
+              (Rule.ExecutionMode) execution.getSelectedItem(),
+              ((Number) responseStatus.getValue()).intValue(),
+              responseHeaders.getText());
       r.compile();
       var rules = new ArrayList<>(config().rules());
       int index = -1;
       for (int i = 0; i < rules.size(); i++) if (rules.get(i).id().equals(r.id())) index = i;
       if (index < 0) rules.add(r);
       else rules.set(index, r);
-      var c = new Configuration(1, global.isSelected(), debug.isSelected(), rules);
+      var c = new Configuration(2, global.isSelected(), debug.isSelected(), rules);
       work.update(c);
       model.fireTableDataChanged();
       updateRuleCount();

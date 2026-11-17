@@ -63,6 +63,21 @@ class UiTest {
               p.newDraft(seed);
               find(p, JButton.class, "Save").doClick();
               assertEquals(1, work.engine.configuration().rules().size());
+              @SuppressWarnings("unchecked")
+              JComboBox<Rule.ExecutionMode> execution =
+                  (JComboBox<Rule.ExecutionMode>) CodeEditorTest.named(p, "rule.execution");
+              execution.setSelectedItem(Rule.ExecutionMode.IMMEDIATE);
+              ((JSpinner) CodeEditorTest.named(p, "rule.responseStatus")).setValue(201);
+              ((JTextArea) CodeEditorTest.named(p, "rule.responseHeaders"))
+                  .setText("X-Override: local");
+              find(p, JButton.class, "Save").doClick();
+              Rule saved = work.engine.configuration().rules().getFirst();
+              assertEquals(Rule.ExecutionMode.IMMEDIATE, saved.executionMode());
+              assertEquals(201, saved.responseStatus());
+              assertEquals("X-Override: local", saved.responseHeaders());
+              execution.setSelectedItem(Rule.ExecutionMode.UPSTREAM_RESPONSE);
+              find(p, JButton.class, "Discard").doClick();
+              assertEquals(Rule.ExecutionMode.IMMEDIATE, execution.getSelectedItem());
               // Burp themes can reset JTable to a single-line row after panel construction.
               JTable rules = (JTable) descendant(p, JTable.class);
               rules.setRowHeight(20);

@@ -60,7 +60,7 @@ public final class TrafficMenu implements ContextMenuItemsProvider {
     work.background(
         () -> {
           try {
-            var request = ProxyHandler.request(selected.request());
+            var request = ResponseOverrides.request(selected.request());
             HttpResponse response = selected.response();
             byte[] body = response == null ? new byte[0] : BodyDecoder.decode(response);
             String ct =

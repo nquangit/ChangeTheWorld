@@ -51,7 +51,7 @@ public final class Workspace implements AutoCloseable {
             try {
               engine.update(store.load());
             } catch (RuntimeException e) {
-              engine.update(new Configuration(1, false, false, java.util.List.of()));
+              engine.update(new Configuration(2, false, false, java.util.List.of()));
               diagnostics.message(
                   "Saved configuration could not be loaded; engine disabled. Existing data retained"
                       + " until an explicit save.",
@@ -135,7 +135,7 @@ public final class Workspace implements AutoCloseable {
   public void close() {
     if (!closed.compareAndSet(false, true)) return;
     Configuration latest = engine.configuration();
-    engine.update(new Configuration(1, false, false, java.util.List.of()));
+    engine.update(new Configuration(2, false, false, java.util.List.of()));
     io.getQueue().clear();
     // Flush the latest explicit save instead of losing queued settings during a reload.
     if (saveRequested.get() && store != null)
