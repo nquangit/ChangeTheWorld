@@ -8,7 +8,7 @@ import javax.swing.table.*;
 final class RuleTestResults {
   private RuleTestResults() {}
 
-  static void show(Component parent, List<RuleEngine.Explanation> explanations) {
+  static JDialog show(Component parent, List<RuleEngine.Explanation> explanations) {
     JDialog dialog = new JDialog();
     dialog.setTitle("ChangeTheWorld rule test");
     dialog.setModalityType(Dialog.ModalityType.MODELESS);
@@ -17,6 +17,7 @@ final class RuleTestResults {
     dialog.setSize(760, 420);
     dialog.setLocationRelativeTo(parent);
     dialog.setVisible(true);
+    return dialog;
   }
 
   static JPanel content(List<RuleEngine.Explanation> explanations) {

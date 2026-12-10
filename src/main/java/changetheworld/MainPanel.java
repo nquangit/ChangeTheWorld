@@ -21,6 +21,8 @@ import javax.swing.table.TableRowSorter;
 public final class MainPanel extends JPanel implements AutoCloseable {
   private final Workspace work;
   private final Consumer<List<RuleEngine.Explanation>> testPresenter;
+  private final List<Window> testDialogs = new ArrayList<>();
+  private boolean closed;
   private final RuleTable table;
   private final RulesTable model = new RulesTable();
   private final TableRowSorter<RulesTable> sorter;
@@ -120,7 +122,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     super(new BorderLayout(0, 8));
     this.work = work;
     this.testPresenter =
-        testPresenter == null ? results -> RuleTestResults.show(this, results) : testPresenter;
+        testPresenter == null ? this::showTestResults : testPresenter;
     displayedRules = config().rules();
     setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
     raw = work.api.userInterface().createHttpResponseEditor();
@@ -1404,8 +1406,30 @@ public final class MainPanel extends JPanel implements AutoCloseable {
         });
   }
 
+  private void showTestResults(List<RuleEngine.Explanation> results) {
+    if (closed) return;
+    JDialog dialog = RuleTestResults.show(this, results);
+    testDialogs.add(dialog);
+    dialog.addWindowListener(
+        new java.awt.event.WindowAdapter() {
+          @Override
+          public void windowClosed(java.awt.event.WindowEvent e) {
+            testDialogs.remove(dialog);
+          }
+        });
+  }
+
+  /** Visible for tests: rule-test dialogs still open. */
+  int openTestDialogs() {
+    return testDialogs.size();
+  }
+
   @Override
   public void close() {
+    closed = true;
+    // Modeless dialogs are top-level windows and would outlive an unloaded extension.
+    for (Window dialog : List.copyOf(testDialogs)) dialog.dispose();
+    testDialogs.clear();
     timer.stop();
     sourceEditor.close();
     for (Component component : rawSignalComponents) {

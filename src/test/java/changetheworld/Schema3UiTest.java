@@ -159,6 +159,38 @@ class Schema3UiTest {
     }
   }
 
+  @Test
+  void unloadDisposesOpenRuleTestDialogs() throws Exception {
+    org.junit.jupiter.api.Assumptions.assumeFalse(
+        GraphicsEnvironment.isHeadless(), "needs a display (run under xvfb-run)");
+    Fixture fixture = new Fixture(url -> true);
+    fixture.work.engine.update(new Configuration(3, true, false, List.of(schema3Rule(List.of()))));
+    try {
+      fixture.createPanel(null); // default presenter opens a real modeless dialog
+      onEdt(
+          () -> {
+            text(fixture.panel, "rule.testUrl").setText("https://api.example.com/assets/x.js");
+            ((JButton) named(fixture.panel, "rule.testButton")).doClick();
+          });
+      long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+      AtomicReference<Integer> open = new AtomicReference<>(0);
+      while (open.get() == 0 && System.nanoTime() < deadline) {
+        onEdt(() -> open.set(fixture.panel.openTestDialogs()));
+        Thread.sleep(20);
+      }
+      assertEquals(1, open.get());
+      onEdt(fixture.panel::close);
+      onEdt(
+          () -> {
+            assertEquals(0, fixture.panel.openTestDialogs());
+            for (Window w : Window.getWindows())
+              assertFalse(w instanceof JDialog && w.isDisplayable(), "dialog left open");
+          });
+    } finally {
+      fixture.close();
+    }
+  }
+
   private static Rule schema3Rule() {
     return schema3Rule(
         List.of(
