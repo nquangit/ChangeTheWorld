@@ -1,4 +1,4 @@
-# ChangeTheWorld 0.2.0
+# ChangeTheWorld 0.3.0
 
 [English](README.md) · **Tiếng Việt**
 
@@ -19,20 +19,34 @@ Cần JDK 21+, Maven 3.9+ và mạng tới Maven Central ở lần build đầu.
 mvn clean verify
 ```
 
-Nạp **`target/ChangeTheWorld-0.2.0.jar`** qua **Extensions → Installed → Add → Java → Select file**, hoặc tải jar từ trang [Releases](https://github.com/nquangit/ChangeTheWorld/releases). Dùng jar đã shade, **không** dùng `original-ChangeTheWorld-0.2.0.jar`. Montoya không đóng gói vào jar. Gson và RSyntaxTextArea được đóng gói sẵn ở package riêng nên không phải cài thêm gì.
+Nạp **`target/ChangeTheWorld-0.3.0.jar`** qua **Extensions → Installed → Add → Java → Select file**, hoặc tải jar từ trang [Releases](https://github.com/nquangit/ChangeTheWorld/releases). Dùng jar đã shade, **không** dùng `original-ChangeTheWorld-0.3.0.jar`. Montoya không đóng gói vào jar. Gson và RSyntaxTextArea được đóng gói sẵn ở package riêng nên không phải cài thêm gì.
 
 ## Rule và cách match
 
 Mở tab **ChangeTheWorld**. Bấm thêm rule, sửa form bên phải rồi bấm **Save**. **Discard** khôi phục bản đã lưu (hoặc reset bản nháp mới). Đổi rule đang chọn khi còn sửa dở sẽ được hỏi trước khi bỏ thay đổi. Rule nhân bản là bản nháp cho tới khi Save. Menu **Actions** phía trên danh sách dùng để nhân bản, bật/tắt, di chuyển hoặc xoá rule. Công tắc bật/tắt toàn cục có hiệu lực ngay. Debug và import/export JSON nằm trong **Options**.
 
-Mỗi dòng rule hiển thị trạng thái bật, tên, host/port, method, path, kiểu override và số lần thay thành công. **Rule bật đầu tiên khớp sẽ thắng**, các rule sau không được thử. Nếu rule upstream lỗi thì trả response gốc. Nếu rule immediate lỗi thì trả lỗi cục bộ, không gửi tới upstream.
+Mỗi dòng rule hiển thị trạng thái bật, tên, methods, host/ports, path, kiểu override, số điều kiện và số lần thay thành công. Gõ vào ô lọc để lọc theo tên, host, path, methods hoặc ports. Bấm checkbox **On** để bật/tắt rule. **Ctrl+N** tạo rule mới; khi danh sách đang focus thì **Ctrl+D** nhân bản và **Delete** xoá (có xác nhận). Dòng đang sửa có dấu **●** khi còn thay đổi chưa lưu. Save kiểm tra và kích hoạt ở luồng nền; trong lúc đó các thao tác sửa bị khoá, lỗi validate hiện ngay trên form.
 
-- Protocol, port đích và method luôn so khớp chính xác. Method được chuẩn hoá thành chữ hoa.
-- **EXACT**: host không phân biệt hoa thường, path phân biệt hoa thường và phải khớp toàn bộ. Không có wildcard ngầm.
-- **REGEX**: Java regex chỉ áp lên **host và path**, khớp toàn bộ chuỗi (`matches()`). Host không phân biệt hoa thường. Protocol/port/method vẫn so khớp chính xác. Pattern được compile lúc lưu/khôi phục cấu hình, không compile lại cho từng response.
-- **Match query string**: bật thì so cả path lẫn query, kể cả thứ tự và cách encode. Tắt thì bỏ qua query của request; với rule EXACT, query trong path của rule cũng bị bỏ khi lưu. Không decode URL hay sắp xếp query.
-- Rule tạo từ traffic mặc định lấy đúng protocol, hostname, port, method, path + query và bật tắt cache. Hãy xem lại trước khi Save; mở bản nháp không tự kích hoạt rule.
-- Regex là cấu hình tin cậy do bạn nhập. Java regex không có timeout, tránh các biểu thức backtracking lồng nhau. Path tối đa 16 KiB, host tối đa 1 KiB.
+**Rule bật đầu tiên khớp sẽ thắng**, các rule sau không được thử. Nếu rule upstream lỗi thì trả response gốc. Nếu rule immediate lỗi thì trả lỗi cục bộ, không gửi tới upstream. Mọi quyết định được đưa ra một lần, lúc request được gửi đi.
+
+| Trường | Lựa chọn |
+|---|---|
+| Protocol | `http`, `https` hoặc `any` |
+| Host | **Exact** (không phân biệt hoa thường) · **Wildcard** `*.example.com` (subdomain mọi cấp, không gồm tên miền gốc; `*` đứng riêng = mọi host) · **Regex** (khớp toàn bộ, không phân biệt hoa thường) |
+| Ports | `443`, `80,443`, `8000-8100` hoặc `*` |
+| Methods | `GET`, `GET,POST` hoặc `*` (chuẩn hoá chữ hoa) |
+| Path | **Exact** · **Prefix** · **Glob** (`**` đi qua `/`, `*` và `?` thì không, vd `/static/**/*.js`) · **Regex** (khớp toàn bộ); đều phân biệt hoa thường |
+| Query string | Bật: so cả path lẫn query, kể cả thứ tự và encode. Tắt: bỏ qua query của request (path EXACT của rule cũng bỏ query khi lưu) |
+| Điều kiện | Bao nhiêu dòng cũng được, tất cả phải đạt (AND); **NOT** đảo một dòng. Field: query param, header, cookie hoặc body; toán tử: exists, equals, contains, regex |
+| Target scope | Tuỳ chọn: chỉ khớp URL nằm trong Target scope của Burp |
+
+Chi tiết điều kiện: tên header không phân biệt hoa thường, tên query param và cookie thì có. Giá trị so phân biệt hoa thường; muốn không phân biệt thì dùng `(?i)` trong regex. Header hoặc param lặp lại thì đạt nếu một giá trị bất kỳ đạt. Giá trị query param được URL-decode trước khi so. Điều kiện body xét 64 KiB đầu của body request (decode UTF-8); **exists** nghĩa là body không rỗng. Regex của điều kiện **tìm** trong giá trị (neo bằng `^…$`), còn regex host/path phải khớp toàn bộ.
+
+Regex là cấu hình tin cậy, nhưng mỗi lần đánh giá regex host, path hay điều kiện bị giới hạn 50 ms: quá hạn thì coi như không khớp và ghi log tối đa 1 lần/rule/phút. Pattern được compile lúc lưu/khôi phục cấu hình, không compile cho từng request. Path tối đa 16 KiB, host tối đa 1 KiB. Rule immediate không bao giờ khớp CONNECT/TRACE.
+
+Rule tạo từ traffic mặc định lấy đúng protocol, hostname, port, method, path + query, không có điều kiện và bật tắt cache. Hãy xem lại trước khi Save; mở bản nháp không tự kích hoạt rule.
+
+**Test rule:** chuột phải một request → **ChangeTheWorld → Test rules against this request**, hoặc nhập method và URL vào ô test trong tab. Hộp thoại liệt kê mọi rule theo thứ tự, khớp hay trượt và điều kiện trượt đầu tiên, rule thắng được làm nổi bật. Kết quả dùng cấu hình đã lưu (chưa tính thay đổi chưa Save). Test bằng URL không có header, cookie hay body nên các điều kiện đó báo "not evaluated".
 
 ## Respond immediately: bỏ qua server phản hồi chậm
 
@@ -64,7 +78,11 @@ Inline Body dùng editor RSyntaxTextArea với:
 - **Ctrl+F** mở Find, **Ctrl+H** mở Replace. Enter/F3 tìm tiếp, Shift+F3 tìm lùi, Esc đóng.
 - Tuỳ chọn phân biệt hoa thường, nguyên từ và Java regex. Replace/Replace all hỗ trợ nhóm bắt như `$1` ở chế độ regex. Ctrl+Z hoàn tác. Replace all kiểm tra kích thước trước khi sửa buffer.
 
-Tìm kiếm highlight tối đa 500 kết quả. Buffer trên 2 MiB chỉ highlight kết quả đang chọn; trên 1 MiB thì tắt highlight theo vị trí con trỏ. Tìm kiếm chỉ chạy khi yêu cầu, không quét lại sau mỗi phím. **Raw HTTP Response** dùng editor gốc của Burp; Local File dùng editor ngoài của bạn.
+**Nội dung lớn:** nội dung trên 1 MiB, hoặc có dòng dài hơn 10 000 ký tự (thường gặp ở JS minified), được mở ở chế độ nội dung lớn: tắt folding, tô màu cú pháp, highlight ngoặc/dòng hiện tại và wrap; banner có nút **Enable highlighting** nếu bạn chấp nhận chậm hơn. Nội dung trên 256 KiB được nạp ở luồng nền (editor hiện buffer rỗng chỉ đọc kèm "Loading…"); đổi rule giữa chừng thì lần nạp cũ bị huỷ, và **Save** bị từ chối cho tới khi nạp xong.
+
+**Format JSON** in đẹp JSON hợp lệ (số giữ nguyên dạng chữ) trong một lần sửa, undo được. **Replace all** và format JSON lớn chạy ở luồng nền; nếu bạn sửa text trong lúc đó thì kết quả bị bỏ, kèm thông báo "Text changed; run again". Regex của Replace all dừng sau 5 giây.
+
+Tìm kiếm highlight tối đa 500 kết quả. Buffer trên 2 MiB chỉ highlight kết quả đang chọn. Tìm kiếm chỉ chạy khi yêu cầu, không quét lại sau mỗi phím. **Raw HTTP Response** dùng editor gốc của Burp; Local File dùng editor ngoài của bạn.
 
 ## Các kiểu override
 
@@ -105,13 +123,13 @@ Export body hỗ trợ identity, gzip và deflate (zlib), có giới hạn kích
 
 ## Lưu trữ, sao lưu và chẩn đoán
 
-Rule, thứ tự, đường dẫn file, nội dung và trạng thái được lưu qua `api.persistence().extensionData()` theo schema có phiên bản (hiện là schema 2). Schema 1 được migrate trong bộ nhớ, các rule cũ giữ chế độ upstream. Bản extension cũ không đọc được schema 2, nên hãy export bản sao lưu trước khi nâng cấp nếu có thể phải hạ cấp. Rule không bao giờ lưu vào global preferences.
+Rule, thứ tự, đường dẫn file, nội dung và trạng thái được lưu qua `api.persistence().extensionData()` theo schema có phiên bản (hiện là schema 3, thêm các field match nâng cao và điều kiện). Schema 1 và 2 được migrate tự động với ý nghĩa không đổi: rule cũ giữ chế độ upstream, EXACT/REGEX chuyển thành host mode và path mode tương ứng. Bản extension cũ không đọc được schema mới hơn, nên hãy export bản sao lưu trước khi nâng cấp nếu có thể phải hạ cấp. Rule không bao giờ lưu vào global preferences.
 
 Có file project Burp thì cấu hình thuộc project đó. Không có thì Montoya giữ trong bộ nhớ: hãy **Export JSON** trước khi thoát Burp và **Import JSON** để khôi phục. Nội dung export có thể nhạy cảm, hãy chọn nơi lưu phù hợp.
 
 Panel activity giữ 300 sự kiện, gồm thời gian, rule, method, URL đã che giá trị query, kiểu và kết quả. Không log body, header Authorization hay cookie. Số lần khớp và activity chỉ tồn tại trong phiên.
 
-Giới hạn: body thay thế/giải mã 16 MiB, phần header raw 64 KiB, 500 rule, cấu hình khoảng 32 MiB. Tối đa 4 thao tác tạo nội dung chạy đồng thời. Quyết định upstream đang chờ tối đa 512 mục, khoảng 64 MiB và hết hạn sau 10 phút. Sửa rule chỉ áp dụng cho request mới. Đọc/ghi file của ứng dụng không bao giờ chạy trên EDT của Swing.
+Giới hạn: body thay thế/giải mã 16 MiB, phần header raw 64 KiB, 500 rule, 32 điều kiện mỗi rule (tên 256, giá trị 4 096 ký tự), điều kiện body xét 64 KiB đầu, cấu hình khoảng 32 MiB. Tối đa 4 thao tác tạo nội dung chạy đồng thời. Quyết định upstream đang chờ tối đa 512 mục, khoảng 64 MiB và hết hạn sau 10 phút. Sửa rule chỉ áp dụng cho request mới. Đọc/ghi file của ứng dụng không bao giờ chạy trên EDT của Swing.
 
 ## Kiểm thử và phát triển
 

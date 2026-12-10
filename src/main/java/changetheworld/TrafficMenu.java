@@ -40,6 +40,10 @@ public final class TrafficMenu implements ContextMenuItemsProvider {
     export.setEnabled(selected.response() != null);
     export.addActionListener(e -> prepare(selected, true));
     menu.add(export);
+    menu.addSeparator();
+    JMenuItem test = new JMenuItem("Test rules against this request");
+    test.addActionListener(e -> panel.testRequest(selected.request()));
+    menu.add(test);
     return List.of(menu);
   }
 
@@ -84,31 +88,7 @@ public final class TrafficMenu implements ContextMenuItemsProvider {
                         + " binary content.");
               }
             }
-            Rule rule =
-                new Rule(
-                    UUID.randomUUID(),
-                    true,
-                    "Override " + request.host(),
-                    request.protocol(),
-                    request.host(),
-                    Rule.HostMode.EXACT,
-                    Integer.toString(request.port()),
-                    request.method(),
-                    request.path(),
-                    Rule.PathMode.EXACT,
-                    true,
-                    List.of(),
-                    false,
-                    destination == null
-                        ? Rule.OverrideType.INLINE_BODY
-                        : Rule.OverrideType.LOCAL_FILE,
-                    inline,
-                    destination == null ? "" : destination.toString(),
-                    ct,
-                    true,
-                    Rule.ExecutionMode.UPSTREAM_RESPONSE,
-                    200,
-                    "");
+            Rule rule = draft(request, destination, inline, ct);
             String rawSeed = null;
             if (destination == null && response != null) {
               int code = response.statusCode();
@@ -146,5 +126,30 @@ public final class TrafficMenu implements ContextMenuItemsProvider {
             work.onEdt(() -> panel.error("Could not create override: " + e.getMessage()));
           }
         });
+  }
+
+  static Rule draft(Rule.Request request, Path destination, String inline, String contentType) {
+    return new Rule(
+        UUID.randomUUID(),
+        true,
+        "Override " + request.host(),
+        request.protocol(),
+        request.host(),
+        Rule.HostMode.EXACT,
+        Integer.toString(request.port()),
+        request.method(),
+        request.path(),
+        Rule.PathMode.EXACT,
+        true,
+        List.of(),
+        false,
+        destination == null ? Rule.OverrideType.INLINE_BODY : Rule.OverrideType.LOCAL_FILE,
+        inline,
+        destination == null ? "" : destination.toString(),
+        contentType,
+        true,
+        Rule.ExecutionMode.UPSTREAM_RESPONSE,
+        200,
+        "");
   }
 }

@@ -1,19 +1,21 @@
-# Architecture — v0.2.0
+# Architecture — v0.3.0
 
 ## Components
 
 | Component | Responsibility |
 |---|---|
 | `Extension` | Discoverable Montoya entry point, native spoof capability check, one HTTP registration and unload cleanup |
-| `Rule` / `Rule.Compiled` | Immutable scope, execution mode, replacement source, explicit immediate metadata, precompiled full-match regex |
-| `RuleEngine` | Atomic ordered configuration snapshots; first enabled match |
+| `Rule` / `Rule.Compiled` | Immutable schema-3 scope (protocol/ports/methods, host and path modes, conditions, scope gate), execution mode, replacement source, immediate metadata; compiled patterns, port ranges and method sets |
+| `MatchCondition` / `MatchInput` | AND/NOT conditions on query parameters, headers, cookies and the first 64 KiB of the body; short-lived lazy view of the Montoya request used only while matching |
+| `TimedCharSequence` | Deadline-bounded CharSequence that aborts runaway regexes (50 ms in matching, 5 s in editor Replace all) |
+| `RuleEngine` | Atomic ordered configuration snapshots; first enabled match; `explain` for the rule tester; Target-scope predicate and rate-limited regex-timeout diagnostics |
 | `OverrideHttpHandler` | Strict Proxy-only filtering, request-stage ownership, native spoof, once-only upstream replacement and failure policies |
 | `PendingOverrides` | Bounded expiring response-mode decisions keyed by documented general HTTP request/response IDs |
 | `ResponseOverrides` | Stateless native message serialization, upstream body replacement and scoped request cache headers |
 | `Content` | Swing-independent bounded file provider, raw/configured header validation, immediate generation and header normalization |
 | `Configuration` / `ProjectStore` | Versioned JSON, schema-1 migration, native project persistence, no preferences |
-| `Workspace` | Ordered bounded background I/O worker, project load/save and UI lifecycle |
-| `MainPanel` / `CodeEditor` | EDT Swing source workspace, syntax editor, execution selector, metadata, Save/Discard and diagnostics |
+| `Workspace` | Ordered bounded background worker for rule validation/activation, project load/save and import/export; UI lifecycle |
+| `MainPanel` / `CodeEditor` | EDT Swing source workspace, rule filter and condition table, syntax editor with large-content mode and background document loading, execution selector, metadata, Save/Discard and diagnostics |
 | `TrafficMenu` / `BodyDecoder` | Narrow traffic drafts and bounded decoded body export |
 | `Diagnostics` | Thread-safe successful hit counts, execution mode in logs, sanitized bounded activity |
 
@@ -21,7 +23,7 @@
 
 Register one `HttpHandler` via `api.http().registerHttpHandler(handler)`. Every request and response callback first checks `toolSource().isFromTool(ToolType.PROXY)`; all other tools return the exact original message via continueWith. Do not register a second Proxy response modifier.
 
-At request time, evaluate the engine's ordered immutable snapshot once. No match means immediate pass-through, with no retained state. A first winning upstream-mode rule is not bypassed for a later immediate rule.
+At request time, evaluate the engine's ordered immutable snapshot once. Each compiled rule checks cheap fields first (enabled, protocol, port, method, host, path), then conditions through a `MatchInput` that lazily reads parameters, headers, cookies or a 64 KiB body prefix from the Montoya request, then the optional Target-scope predicate. Every regex runs on a `TimedCharSequence` with a 50 ms budget; a timeout is a non-match. `PendingOverrides` still stores only the compact `Rule.Request`, never headers or bodies. `explain` evaluates the same snapshot rule by rule for the tester (run on the background worker) and reports the first failing check. No match means immediate pass-through, with no retained state. A first winning upstream-mode rule is not bypassed for a later immediate rule.
 
 **Immediate mode:** read current local bytes or inline/raw configuration, normalize a complete response, construct a native HttpResponse and return `RequestToBeSentAction.spoof(response, annotations)`. No HTTP client, sidecar server, listener, localhost redirect, request encapsulation or routing changes are involved. No response-mode entry is created. A synthetic response callback therefore has nothing to consume and passes through even if the rule/configuration has since changed. Success is counted at spoof action construction, once.
 
@@ -43,19 +45,19 @@ Four content-generation/replacement operations run concurrently, with nonblockin
 
 Pending upstream decisions are limited to 512 entries, an estimated 64 MiB retained payload budget and 10-minute monotonic expiry. Expiration is lazy on bounded map operations; no scheduler/thread is added. A capacity/budget rejection continues the original upstream request without override and reports it. An expired response passes through. Decisions hold immutable rule references and bounded request scope; no original request/response bodies are retained. Payload estimates account conservatively for stored UTF-16 content/header strings. Reusing the same rule may be overcounted, favoring predictable limits. Entries are consumed once or cleared on unload. Rule edits/global switches affect new requests; existing saved decisions complete under their request-time rule until expiry/unload.
 
-The background I/O queue remains one daemon worker with 16 slots for import/export/project data. User-file I/O never runs on Swing's EDT. Immediate file reads happen in the request callback; slow filesystem access can delay that matching response. No watcher executes or caches file content. A network filesystem can remain slow even though the HTTP server is bypassed.
+The background queue remains one daemon worker with 16 slots. Rule/configuration validation (UTF-8 sizing, raw parsing, regex compilation), engine activation, project save and import/export run there; the UI locks editing while an operation is pending and applies results on the EDT. `CodeEditor` owns a separate daemon thread that builds documents over 256 KiB, formats JSON and runs Replace all; stale results are discarded by generation/revision checks. User-file I/O never runs on Swing's EDT. Immediate file reads happen in the request callback; slow filesystem access can delay that matching response. No watcher executes or caches file content. A network filesystem can remain slow even though the HTTP server is bypassed.
 
 ## Runtime and lifecycle
 
 Before any handler registration, the extension constructs an unsent local 204 and invokes the native spoof factory, verifying its action is SPOOF_RESPONSE. Missing methods, unsupported factories or mismatched actions cause an explicit update-required log and no handler registration. A new Maven API dependency cannot add functionality to an older Burp runtime; no specific earliest compatible Burp build is claimed without verification.
 
-Unload closes the HTTP handler, disables further processing and clears pending decisions, then closes Workspace: engine disabled, incidental I/O queue cancelled, latest explicitly saved configuration flushed and worker shut down. The Swing timer, editor parser/folding/caret resources and look-and-feel listener are released. In-flight callback operations may finish; Burp handles registration disposal when unloading.
+Unload closes the HTTP handler, disables further processing and clears pending decisions, then closes Workspace: engine disabled, incidental I/O queue cancelled, latest explicitly saved configuration flushed and worker shut down. The Swing timer, editor worker thread, parser/folding/caret resources and look-and-feel listener are released. In-flight callback operations may finish; Burp handles registration disposal when unloading.
 
 ## Persistence and upgrade
 
-Schema **2** persists executionMode, responseStatus and responseHeaders alongside existing fields. Schema 1 parses through validated immutable constructors with absent execution fields defaulting to upstream response, 200 and empty headers. Configuration payloads are normalized to schema 2 before saving/export. The stable existing project key `changetheworld.config.v1` is intentionally retained to discover old data: the key name is not the payload schema. Unsupported future schemas fail without partially activating rules. Gson record construction validates imported and restored fields.
+Schema **3** persists `protocol` (http/https/any), `hostMode`, `ports`, `methods`, `pathMode`, `conditions` and `inScopeOnly` in place of the old `port`, `method` and `mode`. `Configuration.fromJson` migrates the JSON tree before binding: `port` → `ports`, `method` → `methods`, `mode` → both `hostMode` and `pathMode`, empty conditions, scope gate off. Schema 2 added executionMode, responseStatus and responseHeaders; schema 1 rules default to upstream response, 200 and empty headers. Configuration payloads are normalized to schema 3 before saving/export. The stable existing project key `changetheworld.config.v1` is intentionally retained to discover old data: the key name is not the payload schema. Unsupported future schemas fail without partially activating rules. Gson record construction validates imported and restored fields.
 
-Project isolation and temporary-project memory fallback remain native Montoya extensionData semantics; no global preferences/database. Older extension versions reject schema 2, so export schema-1 backups before upgrading if downgrade is needed. Hit counts, activity, editor palette and panel layout remain session-local.
+Project isolation and temporary-project memory fallback remain native Montoya extensionData semantics; no global preferences/database. Older extension versions reject newer schemas (0.2.x rejects schema 3), so export schema-1 backups before upgrading if downgrade is needed. Hit counts, activity, editor palette and panel layout remain session-local.
 
 ## API verification and dependencies
 

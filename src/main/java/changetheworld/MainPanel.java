@@ -1,9 +1,11 @@
 package changetheworld;
 
 import burp.api.montoya.core.ByteArray;
+import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.http.message.responses.HttpResponse;
 import burp.api.montoya.ui.editor.HttpResponseEditor;
 import java.awt.*;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -18,6 +20,7 @@ import javax.swing.table.TableRowSorter;
 
 public final class MainPanel extends JPanel implements AutoCloseable {
   private final Workspace work;
+  private final Consumer<List<RuleEngine.Explanation>> testPresenter;
   private final RuleTable table;
   private final RulesTable model = new RulesTable();
   private final TableRowSorter<RulesTable> sorter;
@@ -26,14 +29,18 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       debug = new JCheckBox("Debug diagnostics");
   private final JTextField name = new JTextField(),
       host = new JTextField(),
-      method = new JTextField("GET"),
+      ports = new JTextField("443"),
+      methods = new JTextField("GET"),
       path = new JTextField("/"),
       file = new JTextField(),
       contentType = new JTextField(),
-      filter = new JTextField();
-  private final JComboBox<String> protocol = new JComboBox<>(new String[] {"https", "http"});
-  private final JSpinner port = new JSpinner(new SpinnerNumberModel(443, 1, 65535, 1));
-  private final JComboBox<Rule.MatchMode> mode = new JComboBox<>(Rule.MatchMode.values());
+      filter = new JTextField(),
+      testMethod = new JTextField("GET"),
+      testUrl = new JTextField("https://example.test/");
+  private final JComboBox<String> protocol =
+      new JComboBox<>(new String[] {"http", "https", "any"});
+  private final JComboBox<Rule.HostMode> hostMode = new JComboBox<>(Rule.HostMode.values());
+  private final JComboBox<Rule.PathMode> pathMode = new JComboBox<>(Rule.PathMode.values());
   private final JComboBox<Rule.ExecutionMode> execution =
       new JComboBox<>(Rule.ExecutionMode.values());
   private final JSpinner responseStatus = new JSpinner(new SpinnerNumberModel(200, 200, 599, 1));
@@ -43,7 +50,9 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private final JComboBox<Rule.OverrideType> type = new JComboBox<>(Rule.OverrideType.values());
   private final JCheckBox enabled = new JCheckBox("Rule enabled", true),
       query = new JCheckBox("Match query string", true),
+      inScopeOnly = new JCheckBox("Only in Burp Target scope"),
       cache = new JCheckBox("Disable cache and conditional/range requests for this rule");
+  private final ConditionTable conditions = new ConditionTable(this::changed);
   private final org.fife.ui.rsyntaxtextarea.RSyntaxTextArea inline;
   private final JTextArea activity = new JTextArea();
   private final CodeEditor sourceEditor;
@@ -86,6 +95,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       addButton = new JButton("Add"),
       ruleActions = new JButton("Actions ▾"),
       options = new JButton("Options ▾");
+  private final JButton testButton = new JButton("Test");
   private final JPanel sidebar;
   private final JSplitPane masterSplit, verticalSplit;
   private int rulesWidth = 330;
@@ -103,8 +113,14 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private long editRevision, diagnosticsVersion = -1;
 
   public MainPanel(Workspace work) {
+    this(work, null);
+  }
+
+  MainPanel(Workspace work, Consumer<List<RuleEngine.Explanation>> testPresenter) {
     super(new BorderLayout(0, 8));
     this.work = work;
+    this.testPresenter =
+        testPresenter == null ? results -> RuleTestResults.show(this, results) : testPresenter;
     displayedRules = config().rules();
     setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
     raw = work.api.userInterface().createHttpResponseEditor();
@@ -195,7 +211,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     listTop.add(listHeader, BorderLayout.NORTH);
     JPanel filterRow = new JPanel(new BorderLayout(6, 0));
     filter.setName("rules.filter");
-    filter.setToolTipText("Filter by rule name, host, path or method");
+    filter.setToolTipText("Filter by rule name, host, path, methods or ports");
     JLabel filterLabel = new JLabel("Filter");
     filterLabel.setLabelFor(filter);
     filterRow.add(filterLabel, BorderLayout.WEST);
@@ -373,7 +389,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
             changed();
           }
         };
-    for (JTextField f : List.of(name, host, method, path, file, contentType))
+    for (JTextField f : List.of(name, host, ports, methods, path, file, contentType))
       f.getDocument().addDocumentListener(listener);
     filter
         .getDocument()
@@ -393,7 +409,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
             });
     sourceEditor.addContentListener(this::changed);
     responseHeaders.getDocument().addDocumentListener(listener);
-    for (var box : List.of(protocol, mode, type, execution))
+    for (var box : List.of(protocol, hostMode, pathMode, type, execution))
       box.addActionListener(
           e -> {
             updateExecutionControls();
@@ -401,8 +417,8 @@ public final class MainPanel extends JPanel implements AutoCloseable {
             ((CardLayout) cards.getLayout())
                 .show(cards, ((Rule.OverrideType) type.getSelectedItem()).name());
           });
-    for (var box : List.of(enabled, query, cache)) box.addActionListener(e -> changed());
-    port.addChangeListener(e -> changed());
+    for (var box : List.of(enabled, query, inScopeOnly, cache))
+      box.addActionListener(e -> changed());
     responseStatus.addChangeListener(e -> changed());
     table
         .getSelectionModel()
@@ -427,18 +443,54 @@ public final class MainPanel extends JPanel implements AutoCloseable {
 
   private JPanel matchingPanel() {
     JPanel fields = new JPanel(new GridBagLayout());
-    fields.setBorder(BorderFactory.createEmptyBorder(12, 12, 16, 12));
+    fields.setBorder(BorderFactory.createEmptyBorder(12, 12, 8, 12));
     int row = 0;
     field(fields, row++, "Protocol", protocol);
     field(fields, row++, "Destination host", host);
-    field(fields, row++, "Destination port", port);
-    field(fields, row++, "HTTP method", method);
-    field(fields, row++, "Request path", path);
-    field(fields, row++, "Matching mode", mode);
+    field(fields, row++, "Host mode", hostMode);
+    field(fields, row++, "Ports", ports);
+    field(fields, row++, "Methods", methods);
+    field(fields, row++, "Path", path);
+    field(fields, row++, "Path mode", pathMode);
     field(fields, row++, "Query string", query);
+    field(fields, row++, "Target scope", inScopeOnly);
     field(fields, row, "Cache policy", cache);
-    host.setToolTipText("Exact hostname, or a full-match Java regex in REGEX mode");
-    path.setToolTipText("Case-sensitive path; regex applies to the full path in REGEX mode");
+    protocol.setName("rule.protocol");
+    host.setName("rule.host");
+    hostMode.setName("rule.hostMode");
+    ports.setName("rule.ports");
+    methods.setName("rule.methods");
+    path.setName("rule.path");
+    pathMode.setName("rule.pathMode");
+    query.setName("rule.matchQuery");
+    inScopeOnly.setName("rule.inScopeOnly");
+    ports.setToolTipText("Examples: 443, 80,443, 8000-8100, or *");
+    methods.setToolTipText("Examples: GET, GET,POST, or *");
+    hostMode.setToolTipText("Wildcard uses * for a whole hostname label, for example *.example.com");
+    pathMode.setToolTipText("Glob uses * within one path segment, ** across segments, and ? for one character");
+
+    JPanel conditionPanel = new JPanel(new BorderLayout(0, 5));
+    conditionPanel.setBorder(BorderFactory.createEmptyBorder(0, 12, 8, 12));
+    JPanel conditionHeading = new JPanel(new BorderLayout());
+    conditionHeading.add(new JLabel("Conditions"), BorderLayout.WEST);
+    JPanel conditionActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+    JButton addCondition = new JButton("Add");
+    addCondition.setName("rule.conditionAdd");
+    addCondition.addActionListener(e -> conditions.addCondition());
+    JButton removeCondition = new JButton("Remove");
+    removeCondition.setName("rule.conditionRemove");
+    removeCondition.addActionListener(e -> conditions.removeSelectedCondition());
+    conditionActions.add(addCondition);
+    conditionActions.add(removeCondition);
+    conditionHeading.add(conditionActions, BorderLayout.EAST);
+    conditionPanel.add(conditionHeading, BorderLayout.NORTH);
+    JScrollPane conditionScroll = new JScrollPane(conditions);
+    conditionScroll.setPreferredSize(new Dimension(640, 150));
+    conditionPanel.add(conditionScroll, BorderLayout.CENTER);
+    JLabel conditionHint = new JLabel("All conditions must match (AND). NOT inverts one condition.");
+    conditionHint.putClientProperty("html.disable", Boolean.TRUE);
+    conditionPanel.add(conditionHint, BorderLayout.SOUTH);
+
     JPanel wrapper = new JPanel(new BorderLayout());
     field(responseMetadata, 0, "Response status", responseStatus);
     responseHeaders.setFont(work.api.userInterface().currentEditorFont());
@@ -447,17 +499,20 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     field(responseMetadata, 1, "Response headers", new JScrollPane(responseHeaders));
     JPanel optionsFields = new JPanel(new BorderLayout());
     optionsFields.add(fields, BorderLayout.NORTH);
-    optionsFields.add(responseMetadata, BorderLayout.CENTER);
+    optionsFields.add(conditionPanel, BorderLayout.CENTER);
+    optionsFields.add(responseMetadata, BorderLayout.SOUTH);
     wrapper.add(optionsFields, BorderLayout.NORTH);
-    JTextArea help =
-        new JTextArea(
-            "Scope is always restricted by protocol, destination port and HTTP method.\n"
-                + "REGEX mode applies only to host and path. Save activates your changes.");
-    help.setFont(getFont());
-    help.setOpaque(false);
-    help.setEditable(false);
-    help.setBorder(BorderFactory.createEmptyBorder(0, 16, 0, 16));
-    wrapper.add(help, BorderLayout.CENTER);
+    JPanel testRow = new JPanel(new BorderLayout(6, 0));
+    testRow.setBorder(BorderFactory.createEmptyBorder(8, 12, 12, 12));
+    testMethod.setName("rule.testMethod");
+    testMethod.setPreferredSize(new Dimension(72, testMethod.getPreferredSize().height));
+    testUrl.setName("rule.testUrl");
+    testButton.setName("rule.testButton");
+    testButton.addActionListener(e -> testUrl());
+    testRow.add(testMethod, BorderLayout.WEST);
+    testRow.add(testUrl, BorderLayout.CENTER);
+    testRow.add(testButton, BorderLayout.EAST);
+    wrapper.add(testRow, BorderLayout.CENTER);
     JPanel panel = new JPanel(new BorderLayout());
     JScrollPane scroll = new JScrollPane(wrapper);
     scroll.setBorder(null);
@@ -476,6 +531,11 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       case LOCAL_FILE -> "Local file";
       case RAW_HTTP_RESPONSE -> "Raw HTTP response";
     };
+  }
+
+  private static String modeName(Enum<?> mode) {
+    String value = mode.name().toLowerCase(Locale.ROOT).replace('_', ' ');
+    return Character.toUpperCase(value.charAt(0)) + value.substring(1);
   }
 
   private static JMenuItem menuItem(JPopupMenu menu, String title, Runnable action) {
@@ -532,7 +592,9 @@ public final class MainPanel extends JPanel implements AutoCloseable {
               @Override
               public boolean include(Entry<? extends RulesTable, ? extends Integer> entry) {
                 Rule rule = displayedRules.get(entry.getIdentifier());
-                return List.of(rule.name(), rule.host(), rule.path(), rule.methods()).stream()
+                return List.of(
+                        rule.name(), rule.host(), rule.path(), rule.methods(), rule.ports())
+                    .stream()
                     .anyMatch(field -> field.toLowerCase(Locale.ROOT).contains(value));
               }
             });
@@ -556,13 +618,13 @@ public final class MainPanel extends JPanel implements AutoCloseable {
 
   private void updateScope() {
     String text =
-        method.getText()
+        methods.getText()
             + "  "
             + protocol.getSelectedItem()
             + "://"
             + host.getText()
             + ":"
-            + port.getValue()
+            + ports.getText()
             + path.getText();
     scope.setText(text);
     scope.setToolTipText(text);
@@ -711,10 +773,15 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       title.setText((table instanceof RuleTable rules && rules.isDirty(r.id()) ? "● " : "") + r.name());
       target.setText(r.methods() + "  " + r.host() + ":" + r.ports());
       requestPath.setText(r.path());
+      String matchKind =
+          r.executionMode() == Rule.ExecutionMode.IMMEDIATE
+              ? "Immediate"
+              : modeName(r.hostMode()) + "/" + modeName(r.pathMode());
       kind.setText(
           typeName(r.type())
               + " · "
-              + (r.executionMode() == Rule.ExecutionMode.IMMEDIATE ? "Immediate" : r.mode()));
+              + matchKind
+              + (r.conditions().isEmpty() ? "" : " · " + r.conditions().size() + " conditions"));
       setToolTipText(r.protocol() + "://" + r.host() + ":" + r.ports() + r.path());
       return this;
     }
@@ -823,16 +890,22 @@ public final class MainPanel extends JPanel implements AutoCloseable {
         "New override",
         "https",
         "example.test",
-        443,
+        Rule.HostMode.EXACT,
+        "443",
         "GET",
         "/",
+        Rule.PathMode.EXACT,
         true,
-        Rule.MatchMode.EXACT,
+        List.of(),
+        false,
         Rule.OverrideType.INLINE_BODY,
         "",
         "",
         "",
-        false);
+        false,
+        Rule.ExecutionMode.UPSTREAM_RESPONSE,
+        200,
+        "");
   }
 
   private Rule selected() {
@@ -859,24 +932,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private void load(Rule r) {
     loading = true;
     try {
-      editing = r.id();
-      name.setText(r.name());
-      host.setText(r.host());
-      method.setText(r.methods());
-      path.setText(r.path());
-      file.setText(r.file());
-      contentType.setText(r.contentType());
-      protocol.setSelectedItem(r.protocol());
-      port.setValue(r.port());
-      mode.setSelectedItem(r.mode());
-      type.setSelectedItem(r.type());
-      enabled.setSelected(r.enabled());
-      query.setSelected(r.matchQuery());
-      cache.setSelected(r.noCache());
-      execution.setSelectedItem(r.executionMode());
-      responseStatus.setValue(r.responseStatus());
-      responseHeaders.setText(r.responseHeaders());
-      updateExecutionControls();
+      loadMetadata(r);
       sourceEditor.setSource(
           r.type() == Rule.OverrideType.INLINE_BODY ? r.content() : "", r.contentType(), r.path());
       raw.setResponse(
@@ -893,6 +949,32 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     } finally {
       loading = false;
     }
+  }
+
+  private void loadMetadata(Rule r) {
+    editing = r.id();
+    name.setText(r.name());
+    host.setText(r.host());
+    ports.setText(r.ports());
+    methods.setText(r.methods());
+    path.setText(r.path());
+    file.setText(r.file());
+    contentType.setText(r.contentType());
+    protocol.setSelectedItem(r.protocol());
+    hostMode.setSelectedItem(r.hostMode());
+    pathMode.setSelectedItem(r.pathMode());
+    type.setSelectedItem(r.type());
+    enabled.setSelected(r.enabled());
+    query.setSelected(r.matchQuery());
+    conditions.setConditions(r.conditions());
+    inScopeOnly.setSelected(r.inScopeOnly());
+    cache.setSelected(r.noCache());
+    execution.setSelectedItem(r.executionMode());
+    responseStatus.setValue(r.responseStatus());
+    responseHeaders.setText(r.responseHeaders());
+    updateExecutionControls();
+    ((CardLayout) cards.getLayout()).show(cards, r.type().name());
+    updateScope();
   }
 
   public void newDraft(Rule r) {
@@ -981,13 +1063,16 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       boolean noCache = cache.isSelected(), globallyEnabled = global.isSelected();
       boolean diagnosticsEnabled = debug.isSelected();
       String savedName = name.getText(), savedProtocol = (String) protocol.getSelectedItem();
-      String savedHost = host.getText(), savedMethod = method.getText(), savedPath = path.getText();
+      String savedHost = host.getText(), savedPorts = ports.getText();
+      String savedMethods = methods.getText(), savedPath = path.getText();
       String savedFile = file.getText(), savedContentType = contentType.getText();
       String savedHeaders = responseHeaders.getText();
-      int savedPort = ((Number) port.getValue()).intValue();
+      List<MatchCondition> savedConditions = conditions.conditions();
       int savedStatus = ((Number) responseStatus.getValue()).intValue();
-      Rule.MatchMode savedMode = (Rule.MatchMode) mode.getSelectedItem();
+      Rule.HostMode savedHostMode = (Rule.HostMode) hostMode.getSelectedItem();
+      Rule.PathMode savedPathMode = (Rule.PathMode) pathMode.getSelectedItem();
       Rule.ExecutionMode savedExecution = (Rule.ExecutionMode) execution.getSelectedItem();
+      boolean savedInScopeOnly = inScopeOnly.isSelected();
       Configuration base = config();
       applyConfiguration(
           () -> {
@@ -998,18 +1083,14 @@ public final class MainPanel extends JPanel implements AutoCloseable {
                     savedName,
                     savedProtocol,
                     savedHost,
-                    savedMode == Rule.MatchMode.REGEX
-                        ? Rule.HostMode.REGEX
-                        : Rule.HostMode.EXACT,
-                    Integer.toString(savedPort),
-                    savedMethod,
+                    savedHostMode,
+                    savedPorts,
+                    savedMethods,
                     savedPath,
-                    savedMode == Rule.MatchMode.REGEX
-                        ? Rule.PathMode.REGEX
-                        : Rule.PathMode.EXACT,
+                    savedPathMode,
                     matchQuery,
-                    List.of(),
-                    false,
+                    savedConditions,
+                    savedInScopeOnly,
                     t,
                     content,
                     savedFile,
@@ -1036,6 +1117,17 @@ public final class MainPanel extends JPanel implements AutoCloseable {
                 unchanged = false;
               }
             if (unchanged) {
+              Rule normalized =
+                  applied.rules().stream()
+                      .filter(rule -> rule.id().equals(savedId))
+                      .findFirst()
+                      .orElseThrow();
+              loading = true;
+              try {
+                loadMetadata(normalized);
+              } finally {
+                loading = false;
+              }
               if (t == Rule.OverrideType.RAW_HTTP_RESPONSE) ignoreRawModified = true;
               setDirty(false);
               clearValidationError();
@@ -1053,6 +1145,62 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     } catch (RuntimeException e) {
       validationError("Rule not saved: " + e.getMessage());
       status.setText("Changes were not saved");
+    }
+  }
+
+  private void testUrl() {
+    String selectedMethod = testMethod.getText(), selectedUrl = testUrl.getText();
+    testButton.setEnabled(false);
+    runTest(() -> urlInput(selectedMethod, selectedUrl), testButton);
+  }
+
+  void testRequest(HttpRequest request) {
+    runTest(() -> new MatchInput(ResponseOverrides.request(request), request), null);
+  }
+
+  private void runTest(Supplier<MatchInput> input, JButton trigger) {
+    work.background(
+        () -> {
+          try {
+            List<RuleEngine.Explanation> result = work.engine.explain(input.get());
+            work.onEdt(
+                () -> {
+                  if (trigger != null) trigger.setEnabled(true);
+                  testPresenter.accept(result);
+                });
+          } catch (RuntimeException e) {
+            String message = e.getMessage();
+            work.onEdt(
+                () -> {
+                  if (trigger != null) trigger.setEnabled(true);
+                  validationError(
+                      "Could not test rules: "
+                          + (message == null || message.isBlank()
+                              ? e.getClass().getSimpleName()
+                              : message));
+                });
+          }
+        });
+  }
+
+  private static MatchInput urlInput(String method, String value) {
+    try {
+      String normalizedMethod = method.trim().toUpperCase(Locale.ROOT);
+      if (normalizedMethod.isEmpty() || normalizedMethod.chars().anyMatch(Character::isWhitespace))
+        throw new IllegalArgumentException("Enter one HTTP method");
+      URI uri = URI.create(value.trim());
+      String scheme = Objects.requireNonNullElse(uri.getScheme(), "").toLowerCase(Locale.ROOT);
+      if (!Set.of("http", "https").contains(scheme) || uri.getHost() == null)
+        throw new IllegalArgumentException("Enter an absolute http or https URL");
+      int port = uri.getPort() >= 0 ? uri.getPort() : scheme.equals("https") ? 443 : 80;
+      String target = uri.getRawPath();
+      if (target == null || target.isEmpty()) target = "/";
+      if (uri.getRawQuery() != null) target += "?" + uri.getRawQuery();
+      return new MatchInput(new Rule.Request(scheme, uri.getHost(), port, normalizedMethod, target));
+    } catch (IllegalArgumentException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new IllegalArgumentException("Enter a valid URL", e);
     }
   }
 

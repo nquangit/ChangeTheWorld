@@ -1,4 +1,4 @@
-# ChangeTheWorld 0.2.0
+# ChangeTheWorld 0.3.0
 
 **English** · [Tiếng Việt](README.vi.md)
 
@@ -14,7 +14,7 @@ Requirements: JDK 21+, Maven 3.9+, network access to Maven Central for the first
 mvn clean verify
 ```
 
-Load **`target/ChangeTheWorld-0.2.0.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.2.0.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
+Load **`target/ChangeTheWorld-0.3.0.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.3.0.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
 
 The starter used Gradle. It was deliberately migrated to Maven at the user's request; the original starter is preserved in the first Git commit.
 
@@ -22,14 +22,28 @@ The starter used Gradle. It was deliberately migrated to Maven at the user's req
 
 Open the **ChangeTheWorld** tab. Add a rule, edit the right-hand form and click **Save**. **Discard** restores the saved rule (or resets a new draft). Changing the selection prompts before discarding edits. Duplicates are new drafts until saved. Use **Actions** above the rule list to duplicate, enable/disable, move or delete a rule. Global enable applies immediately; debug diagnostics and JSON import/export are under **Options**.
 
-The compact multi-line rule list shows enabled state, name, host/port, method, path, override type and successful hit count. The first enabled matching rule wins. A failing upstream-mode rule returns the original response; a failing immediate rule returns a local error without contacting upstream. Later rules are not tried.
+The compact multi-line rule list shows enabled state, name, methods, host/ports, path, override type, condition count and successful hit count. Type in the filter box to narrow the list by name, host, path, methods or ports. Click the **On** checkbox to enable/disable a rule. **Ctrl+N** creates a rule; with the list focused, **Ctrl+D** duplicates and **Delete** deletes (with confirmation). The row being edited shows **●** while it has unsaved changes. Saving validates and activates in the background; editing is locked until it finishes, and validation errors appear on the form.
 
-- Protocol, destination port and HTTP method always match exactly. Method is normalized to uppercase.
-- **EXACT**: case-insensitive host, case-sensitive full path. No implicit wildcards.
-- **REGEX**: Java regex on **host and path only**, using full `matches()` semantics; host is case-insensitive. Protocol/port/method still match exactly. Patterns compile when configuration is saved/restored, never per response.
-- **Match query string** compares the full path and query, including order and encoding. When off, the incoming query is ignored; exact rule paths also drop their query when saved. No URL decoding or query sorting occurs.
-- Traffic-created rules default to the original protocol, exact hostname, port, method, complete path/query, and cache disabling. Review before Save; no rule is activated just by opening a draft.
-- Regex is trusted user configuration. Java regex has no execution timeout: avoid nested backtracking expressions. Match input is limited to 16 KiB paths and 1 KiB hosts.
+The first enabled matching rule wins. A failing upstream-mode rule returns the original response; a failing immediate rule returns a local error without contacting upstream. Later rules are not tried. Everything is decided once, when the request is sent.
+
+| Field | Options |
+|---|---|
+| Protocol | `http`, `https` or `any` |
+| Host | **Exact** (case-insensitive) · **Wildcard** `*.example.com` (any subdomain depth, not the apex; `*` alone = any host) · **Regex** (whole value, case-insensitive) |
+| Ports | `443`, `80,443`, `8000-8100` or `*` |
+| Methods | `GET`, `GET,POST` or `*` (normalized to uppercase) |
+| Path | **Exact** · **Prefix** · **Glob** (`**` crosses `/`, `*` and `?` do not, e.g. `/static/**/*.js`) · **Regex** (whole value); all case-sensitive |
+| Query string | On: compare path and query exactly, including order and encoding. Off: ignore the incoming query (exact rule paths drop their query when saved) |
+| Conditions | Any number of rows, all required (AND); **NOT** inverts one row. Field: query parameter, header, cookie or body; operator: exists, equals, contains or regex |
+| Target scope | Optional: match only URLs in Burp's Target scope |
+
+Condition details: header names are case-insensitive, query parameter and cookie names are case-sensitive. Values compare case-sensitively; use `(?i)` in a regex for case-insensitive matching. A repeated header or parameter passes if any value passes. Query parameter values are URL-decoded first. Body conditions look at the first 64 KiB of the request body decoded as UTF-8; **exists** means the body is non-empty. Condition regexes **search** the value (anchor with `^…$`), while host and path regexes must match the whole value.
+
+Regex is trusted user configuration, but every host, path and condition regex is bounded at 50 ms per evaluation: a timeout counts as no match and is logged at most once per rule per minute. Patterns compile when configuration is saved/restored, never per request. Match input is limited to 16 KiB paths and 1 KiB hosts. Immediate rules never match CONNECT or TRACE.
+
+Traffic-created rules default to the original protocol, exact hostname, port, method, complete path/query, no conditions and cache disabling. Review before Save; no rule is activated just by opening a draft.
+
+**Testing rules:** right-click a request → **ChangeTheWorld → Test rules against this request**, or enter a method and URL in the tab's tester. A dialog lists every rule in order with match/fail and the first failing check, and highlights the winner. It uses the saved configuration (unsaved edits are not included). A URL test has no headers, cookies or body, so those conditions report "not evaluated".
 
 ## Respond immediately — bypass slow application responses
 
@@ -61,7 +75,11 @@ Inline Body uses a native Swing RSyntaxTextArea editor with:
 - **Ctrl+F / Cmd+F** opens Find; **Ctrl+H / Cmd+H** opens Replace. Enter/F3 goes forward; Shift+F3 goes backward; Esc closes search.
 - Case-sensitive, whole-word and Java-regex matching; Replace and Replace all support capture groups such as `$1` in regex mode. Ctrl+Z undoes replacements. Replace all is size checked before changing the buffer.
 
-Search highlights at most 500 occurrences. For buffers above 2 MiB, only the current search selection is highlighted; caret occurrence highlighting is disabled above 1 MiB. Search executes on demand, avoiding a full scan on every keystroke. Keep regex patterns simple: Java regex has no timeout. These source-editor features apply to **Inline Body**; **Raw HTTP Response** retains Burp's native response editor and its own search controls. Local File rules continue to use your external editor.
+**Large content:** content over 1 MiB, or with any line longer than 10,000 characters (typical minified JavaScript), opens in large-content mode: folding, syntax colors, bracket/current-line highlights and wrap are off, and a banner offers **Enable highlighting** if you accept the cost. Content over 256 KiB is loaded in the background (the editor shows an empty read-only buffer and "Loading…"); switching rules cancels a stale load, and **Save** is refused until loading finishes.
+
+**Format JSON** pretty-prints strict JSON (numbers keep their original text) as one undoable edit. **Replace all** and large JSON formatting run in the background; if you edit the text meanwhile, the result is discarded with "Text changed; run again". Replace all regexes stop after 5 seconds.
+
+Search highlights at most 500 occurrences. For buffers above 2 MiB, only the current search selection is highlighted. Search executes on demand, avoiding a full scan on every keystroke. These source-editor features apply to **Inline Body**; **Raw HTTP Response** retains Burp's native response editor and its own search controls. Local File rules continue to use your external editor.
 
 ## Override types
 
@@ -103,13 +121,13 @@ Body export supports identity, gzip and zlib-wrapped deflate, with a decompressi
 
 ## Persistence, backup and diagnostics
 
-Rules, order, file paths, content, engine state and debug state are saved through `api.persistence().extensionData()` under a versioned schema. Schema 2 adds execution mode and immediate response metadata. Schema 1 is migrated in memory with all old rules kept in upstream mode; the existing project storage key is retained. Export schema-1 backups before upgrading if you may downgrade: older extension versions reject schema 2. Project rules never use global preferences. Hit counts/activity are session-only.
+Rules, order, file paths, content, engine state and debug state are saved through `api.persistence().extensionData()` under a versioned schema. Schema 3 (0.3.0) adds the advanced match fields and conditions; schema 2 added execution mode and immediate response metadata. Schema 1 and 2 are migrated automatically with the same meaning (old rules keep upstream mode, EXACT/REGEX map to the matching host and path modes); the existing project storage key is retained. Export a JSON backup before upgrading if you may downgrade: older extension versions reject newer schemas. Project rules never use global preferences. Hit counts/activity are session-only.
 
 With a Burp project file, configuration belongs to that project. Without one, Montoya stores it in memory; use **Export JSON** before exiting Burp and **Import JSON** to restore. If native persistence is unavailable or a write fails, the live configuration remains in memory with a diagnostic warning. A malformed/future saved schema disables the engine and retains the stored data until an explicit save. Imports validate all rules before replacing configuration, and require confirmation. Exported content and file paths can be sensitive: choose an appropriate backup location.
 
 The activity panel retains 300 events. Matched events include timestamp, rule ID/name, method, URL with query values redacted, type and success/failure. No bodies, request authorization headers or cookies are logged. Paths and user-entered rule names remain visible. Hits count successful replacements. Debug adds configuration activation information.
 
-Limits: 16 MiB replacement/decoded body, 64 KiB raw header section, 500 rules and approximately 32 MiB serialized configuration (with conservative overhead allowance). Four content-generation/replacement operations can run concurrently; excess immediate requests receive a local 502, while excess upstream replacements retain the real response and are logged. Pending upstream decisions are limited to 512 entries, an estimated 64 MiB retained payload budget and a 10-minute TTL. When that capacity is exhausted, the upstream request proceeds without an override; expired responses pass through. Rule edits/global enable changes apply to new requests; in-flight upstream requests use their saved rule until completion/expiry. Unload clears pending decisions. A single bounded background queue handles project/file import/export. Disk reads for overrides run in HTTP callback threads; slow disks can delay those matching responses. Application file reads/writes never run on Swing's EDT; standard Swing file choosers handle their own filesystem browsing.
+Limits: 16 MiB replacement/decoded body, 64 KiB raw header section, 500 rules, 32 conditions per rule (names 256, values 4,096 characters), 64 KiB of request body inspected by body conditions and approximately 32 MiB serialized configuration (with conservative overhead allowance). Four content-generation/replacement operations can run concurrently; excess immediate requests receive a local 502, while excess upstream replacements retain the real response and are logged. Pending upstream decisions are limited to 512 entries, an estimated 64 MiB retained payload budget and a 10-minute TTL. When that capacity is exhausted, the upstream request proceeds without an override; expired responses pass through. Rule edits/global enable changes apply to new requests; in-flight upstream requests use their saved rule until completion/expiry. Unload clears pending decisions. A single bounded background queue handles rule validation/activation, project save and file import/export. Disk reads for overrides run in HTTP callback threads; slow disks can delay those matching responses. Application file reads/writes never run on Swing's EDT; standard Swing file choosers handle their own filesystem browsing.
 
 ## Validation and development
 

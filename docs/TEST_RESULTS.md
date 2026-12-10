@@ -1,4 +1,12 @@
-# Automated verification — v0.2.0
+# Automated verification — v0.3.0
+
+- `mvn -o -B clean verify` (WSL, JDK 21.0.7, Maven 3.9.12): **97 tests, 0 failures, 0 errors, 0 skipped**, BUILD SUCCESS.
+- New coverage: schema-3 host/path modes, port and method lists, every condition field × operator with NOT, repeated headers, URL-decoded parameters, 64 KiB body prefix, 50 ms regex deadline with rate-limited diagnostics, Target-scope gate, `explain`, schema 1/2 → 3 migration and schema 4 rejection; large-content mode, background document loading with stale-load cancellation, Save refused while loading, undo after load, Format JSON, background Replace all; background rule activation with locking, inline validation errors, filter/selection, On-column toggle, diagnostics-version timer, Ctrl+D not taken from the editor; condition table, normalized form after Save, traffic drafts, rule tester on the worker and HTML-disabled results.
+- Installable JAR: `target/ChangeTheWorld-0.3.0.jar` (1,824,966 bytes), SHA-256 `b567f18e4c6cc8f9fd8e97bbcccf9658d6a924cb14c09add79cc2be6093ba5ca`. Contains `Extension.class`, no `burp/api/montoya/`.
+- `xvfb-run -a mvn -Dtest=UiTest -Dctw.uiPreview=true test` rendered `target/ui-preview.png` (Burp editors mocked).
+- Not covered: a live Burp/browser session. [MANUAL_TESTS.md](MANUAL_TESTS.md) remains pending.
+
+## Previous: v0.2.0
 
 Date: 2026-11-17 (UTC+07:00).
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 — 2026-12-10
+
+- Advanced matching (configuration schema 3): protocol `any`, port lists/ranges and method lists, wildcard hosts (`*.example.com`), prefix and glob paths (`/static/**/*.js`), plus AND/NOT conditions on query parameters, headers, cookies and the first 64 KiB of the request body, and an optional Burp Target-scope gate. All conditions are still evaluated once, at request time.
+- Rule tester: "Test rules against this request" in the traffic context menu and a URL tester in the tab show which rule wins and the first failing condition of every other rule.
+- Regex safety: host, path and condition regexes are bounded at 50 ms per evaluation; a timeout counts as no match and is logged at most once per rule per minute. Condition regexes search (`find`); host/path regexes still match the whole value.
+- Large-content editor: content over 1 MiB or with a line over 10,000 characters turns off folding, syntax highlighting, bracket/current-line highlights and wrap (re-enable on demand). Documents over 256 KiB are built off the Swing EDT; switching rules cancels stale loads; Save is refused while loading.
+- Format JSON, and Replace all running in the background with stale-result detection and a 5-second regex deadline.
+- Rule validation, activation and project save run on the background worker with editing locked while pending; the editor is no longer reloaded after Save. Validation errors show on the form instead of dialogs. The refresh timer redraws only when diagnostics change.
+- Rule list: filter box, clickable On column, unsaved marker, Ctrl+N new rule, and Ctrl+D / Delete when the list has focus.
+- Schema 1 and 2 configurations migrate to schema 3 automatically under the existing project key. 0.2.x cannot read schema 3: export a JSON backup before upgrading if you may downgrade.
+
 ## 0.2.0 — 2026-11-17
 
 - Added per-rule Respond immediately execution through Montoya's native request-stage spoof action: matching HTTP requests are suppressed without a helper server or extra port.
