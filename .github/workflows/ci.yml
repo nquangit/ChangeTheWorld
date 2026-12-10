@@ -12,8 +12,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -25,7 +25,7 @@ jobs:
           jar tf target/ChangeTheWorld-*.jar > jar.txt
           grep -qx 'Extension.class' jar.txt
           ! grep -q '^burp/api/montoya/' jar.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: ChangeTheWorld-jar
           path: target/ChangeTheWorld-*.jar
