@@ -41,7 +41,7 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     Rule.Request request;
     try {
       request = ResponseOverrides.request(original);
-      rule = engine.match(request).orElse(null);
+      rule = engine.match(new MatchInput(request, original)).orElse(null);
     } catch (Exception e) {
       diagnostics.message("Request matching failed (" + e.getClass().getSimpleName() + ")", true);
       return RequestToBeSentAction.continueWith(original, original.annotations());

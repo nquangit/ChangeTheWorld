@@ -91,18 +91,24 @@ public final class TrafficMenu implements ContextMenuItemsProvider {
                     "Override " + request.host(),
                     request.protocol(),
                     request.host(),
-                    request.port(),
+                    Rule.HostMode.EXACT,
+                    Integer.toString(request.port()),
                     request.method(),
                     request.path(),
+                    Rule.PathMode.EXACT,
                     true,
-                    Rule.MatchMode.EXACT,
+                    List.of(),
+                    false,
                     destination == null
                         ? Rule.OverrideType.INLINE_BODY
                         : Rule.OverrideType.LOCAL_FILE,
                     inline,
                     destination == null ? "" : destination.toString(),
                     ct,
-                    true);
+                    true,
+                    Rule.ExecutionMode.UPSTREAM_RESPONSE,
+                    200,
+                    "");
             String rawSeed = null;
             if (destination == null && response != null) {
               int code = response.statusCode();

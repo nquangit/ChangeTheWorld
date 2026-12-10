@@ -2,6 +2,7 @@ package changetheworld;
 
 import burp.api.montoya.MontoyaApi;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -10,7 +11,7 @@ import javax.swing.SwingUtilities;
 /** One bounded I/O queue; shutdown cancels queued work and stops the UI timer. */
 public final class Workspace implements AutoCloseable {
   public final MontoyaApi api;
-  public final RuleEngine engine = new RuleEngine();
+  public final RuleEngine engine;
   public final Diagnostics diagnostics;
   private final ProjectStore store;
   private final ThreadPoolExecutor io =
@@ -31,8 +32,17 @@ public final class Workspace implements AutoCloseable {
   private volatile MainPanel panel;
 
   public Workspace(MontoyaApi api) {
+    this(api, api.scope()::isInScope);
+  }
+
+  public Workspace(MontoyaApi api, Predicate<String> inScope) {
     this.api = api;
     diagnostics = new Diagnostics(api.logging());
+    engine =
+        new RuleEngine(
+            inScope,
+            (rule, reason) ->
+                diagnostics.message(reason + " while matching rule " + rule.id(), true));
     ProjectStore candidate = null;
     try {
       candidate = new ProjectStore(api.persistence().extensionData());
@@ -54,7 +64,9 @@ public final class Workspace implements AutoCloseable {
             try {
               engine.update(store.load());
             } catch (RuntimeException e) {
-              engine.update(new Configuration(2, false, false, java.util.List.of()));
+              engine.update(
+                  new Configuration(
+                      Configuration.SCHEMA_VERSION, false, false, java.util.List.of()));
               diagnostics.message(
                   "Saved configuration could not be loaded; engine disabled. Existing data retained"
                       + " until an explicit save.",
@@ -192,7 +204,9 @@ public final class Workspace implements AutoCloseable {
     Configuration latest;
     synchronized (activationLock) {
       latest = engine.configuration();
-      engine.update(new Configuration(2, false, false, java.util.List.of()));
+      engine.update(
+          new Configuration(
+              Configuration.SCHEMA_VERSION, false, false, java.util.List.of()));
     }
     io.getQueue().clear();
     // Flush the latest explicit save instead of losing queued settings during a reload.

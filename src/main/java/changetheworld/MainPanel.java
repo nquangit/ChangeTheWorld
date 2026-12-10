@@ -532,7 +532,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
               @Override
               public boolean include(Entry<? extends RulesTable, ? extends Integer> entry) {
                 Rule rule = displayedRules.get(entry.getIdentifier());
-                return List.of(rule.name(), rule.host(), rule.path(), rule.method()).stream()
+                return List.of(rule.name(), rule.host(), rule.path(), rule.methods()).stream()
                     .anyMatch(field -> field.toLowerCase(Locale.ROOT).contains(value));
               }
             });
@@ -709,13 +709,13 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       title.setForeground(r.enabled() ? fg : secondary);
       for (JLabel l : List.of(target, requestPath, kind)) l.setForeground(secondary);
       title.setText((table instanceof RuleTable rules && rules.isDirty(r.id()) ? "● " : "") + r.name());
-      target.setText(r.method() + "  " + r.host() + ":" + r.port());
+      target.setText(r.methods() + "  " + r.host() + ":" + r.ports());
       requestPath.setText(r.path());
       kind.setText(
           typeName(r.type())
               + " · "
               + (r.executionMode() == Rule.ExecutionMode.IMMEDIATE ? "Immediate" : r.mode()));
-      setToolTipText(r.protocol() + "://" + r.host() + ":" + r.port() + r.path());
+      setToolTipText(r.protocol() + "://" + r.host() + ":" + r.ports() + r.path());
       return this;
     }
   }
@@ -862,7 +862,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       editing = r.id();
       name.setText(r.name());
       host.setText(r.host());
-      method.setText(r.method());
+      method.setText(r.methods());
       path.setText(r.path());
       file.setText(r.file());
       contentType.setText(r.contentType());
@@ -948,7 +948,12 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     List<Rule> snapshot = List.copyOf(rules);
     boolean globallyEnabled = global.isSelected(), diagnosticsEnabled = debug.isSelected();
     applyConfiguration(
-        () -> new Configuration(2, globallyEnabled, diagnosticsEnabled, snapshot),
+        () ->
+            new Configuration(
+                Configuration.SCHEMA_VERSION,
+                globallyEnabled,
+                diagnosticsEnabled,
+                snapshot),
         applied -> {
           selectId(editing);
           success.run();
@@ -993,11 +998,18 @@ public final class MainPanel extends JPanel implements AutoCloseable {
                     savedName,
                     savedProtocol,
                     savedHost,
-                    savedPort,
+                    savedMode == Rule.MatchMode.REGEX
+                        ? Rule.HostMode.REGEX
+                        : Rule.HostMode.EXACT,
+                    Integer.toString(savedPort),
                     savedMethod,
                     savedPath,
+                    savedMode == Rule.MatchMode.REGEX
+                        ? Rule.PathMode.REGEX
+                        : Rule.PathMode.EXACT,
                     matchQuery,
-                    savedMode,
+                    List.of(),
+                    false,
                     t,
                     content,
                     savedFile,
@@ -1012,7 +1024,8 @@ public final class MainPanel extends JPanel implements AutoCloseable {
               if (rules.get(i).id().equals(saved.id())) index = i;
             if (index < 0) rules.add(saved);
             else rules.set(index, saved);
-            return new Configuration(2, globallyEnabled, diagnosticsEnabled, rules);
+            return new Configuration(
+                Configuration.SCHEMA_VERSION, globallyEnabled, diagnosticsEnabled, rules);
           },
           applied -> {
             boolean unchanged = Objects.equals(editing, savedId) && editRevision == savedRevision;
@@ -1078,7 +1091,8 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     applyConfiguration(
         () -> {
           if (rules.isEmpty()) emptyDraft.set(defaultRule());
-          return new Configuration(2, globallyEnabled, diagnosticsEnabled, rules);
+          return new Configuration(
+              Configuration.SCHEMA_VERSION, globallyEnabled, diagnosticsEnabled, rules);
         },
         applied -> {
           Rule next =
@@ -1140,7 +1154,8 @@ public final class MainPanel extends JPanel implements AutoCloseable {
           Rule changed = rules.get(index).withEnabled(value);
           updated.set(changed);
           rules.set(index, changed);
-          return new Configuration(2, globallyEnabled, diagnosticsEnabled, rules);
+          return new Configuration(
+              Configuration.SCHEMA_VERSION, globallyEnabled, diagnosticsEnabled, rules);
         },
         applied -> {
           if (Objects.equals(editing, rule.id())) {

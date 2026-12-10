@@ -72,7 +72,7 @@ class CoreTest {
   @Test
   void exactAndScope() {
     var c = rule().compile();
-    assertTrue(c.matches(request("GET", "EXAMPLE.TEST", 443, "/app.js?v=1")));
+    assertTrue(c.matches(new MatchInput(request("GET", "EXAMPLE.TEST", 443, "/app.js?v=1"))));
     for (var r :
         List.of(
             request("POST", "example.test", 443, "/app.js?v=1"),
@@ -80,7 +80,7 @@ class CoreTest {
             request("GET", "example.test", 80, "/app.js?v=1"),
             request("GET", "example.test", 443, "/app.js?v=2"),
             new Rule.Request("http", "example.test", 443, "GET", "/app.js?v=1")))
-      assertFalse(c.matches(r));
+      assertFalse(c.matches(new MatchInput(r)));
   }
 
   @Test
@@ -104,8 +104,8 @@ class CoreTest {
                 "",
                 false)
             .compile();
-    assertTrue(c.matches(request("GET", "example.test", 443, "/app.js?anything=2")));
-    assertFalse(c.matches(request("GET", "example.test", 443, "/app.jsx")));
+    assertTrue(c.matches(new MatchInput(request("GET", "example.test", 443, "/app.js?anything=2"))));
+    assertFalse(c.matches(new MatchInput(request("GET", "example.test", 443, "/app.jsx"))));
   }
 
   @Test
@@ -129,7 +129,7 @@ class CoreTest {
                 "",
                 false)
             .compile();
-    assertTrue(c.matches(request("GET", "example.test", 443, "/app.js?x=1")));
+    assertTrue(c.matches(new MatchInput(request("GET", "example.test", 443, "/app.js?x=1"))));
   }
 
   @Test
@@ -138,11 +138,13 @@ class CoreTest {
     var a = rule();
     var b = a.withId(UUID.randomUUID(), "second");
     e.update(new Configuration(1, true, false, List.of(a, b)));
-    assertEquals(a, e.match(request("GET", "example.test", 443, a.path())).orElseThrow());
+    assertEquals(
+        a, e.match(new MatchInput(request("GET", "example.test", 443, a.path()))).orElseThrow());
     e.update(new Configuration(1, true, false, List.of(a.withEnabled(false), b)));
-    assertEquals(b, e.match(request("GET", "example.test", 443, a.path())).orElseThrow());
+    assertEquals(
+        b, e.match(new MatchInput(request("GET", "example.test", 443, a.path()))).orElseThrow());
     e.update(new Configuration(1, false, false, List.of(b)));
-    assertTrue(e.match(request("GET", "example.test", 443, a.path())).isEmpty());
+    assertTrue(e.match(new MatchInput(request("GET", "example.test", 443, a.path()))).isEmpty());
   }
 
   @Test
@@ -221,7 +223,7 @@ class CoreTest {
     assertEquals(c, Configuration.fromJson(c.toJson()));
     assertThrows(
         IllegalArgumentException.class,
-        () -> Configuration.fromJson("{\"schemaVersion\":3,\"rules\":[]}"));
+        () -> Configuration.fromJson("{\"schemaVersion\":4,\"rules\":[]}"));
     assertThrows(
         IllegalArgumentException.class,
         () -> Configuration.fromJson("{\"schemaVersion\":1,\"rules\":[{}]}"));
@@ -236,7 +238,7 @@ class CoreTest {
         .forEach(
             i -> {
               if (i % 7 == 0) e.update(new Configuration(1, true, false, List.of(a)));
-              e.match(request("GET", "example.test", 443, a.path()))
+              e.match(new MatchInput(request("GET", "example.test", 443, a.path())))
                   .ifPresent(r -> assertEquals(a, r));
             });
   }
