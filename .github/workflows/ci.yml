@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build and test
+        run: mvn -B clean verify
+      - name: Check shaded jar contents
+        run: |
+          jar tf target/ChangeTheWorld-*.jar > jar.txt
+          grep -qx 'Extension.class' jar.txt
+          ! grep -q '^burp/api/montoya/' jar.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChangeTheWorld-jar
+          path: target/ChangeTheWorld-*.jar

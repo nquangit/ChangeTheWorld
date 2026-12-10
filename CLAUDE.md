@@ -1,7 +1,46 @@
-# Development instructions
+# CLAUDE.md
 
-ChangeTheWorld is a Java 21 / Maven / Montoya 2026.7 Burp extension. `pom.xml` is the sole active build. Run `mvn test` or `mvn clean verify`; load `target/ChangeTheWorld-0.2.0.jar`.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Entry point: `src/main/java/Extension.java`. Implementation: `src/main/java/changetheworld/`. Follow README, docs/ARCHITECTURE.md and docs/DEVELOPMENT.md. Preserve Proxy-only scope, immutable request-stage decisions, bounded I/O, upstream-mode fail-open and immediate-mode local-error/no-upstream-fallback behavior. No listeners, local redirects, additional outbound requests, global preferences for project data, arbitrary scripts or legacy APIs. Do not perform application disk I/O on Swing's EDT. Unload must stop resources.
+ChangeTheWorld is a Java 21 / Maven / Montoya 2026.7 Burp extension that replaces **Proxy** responses with inline text, local file bytes or a full raw HTTP response. README, docs/ARCHITECTURE.md and docs/DEVELOPMENT.md are authoritative; read them before non-trivial changes.
 
-Verify API signatures against the actual Montoya artifact and official documentation. Starter documentation under docs/resources.md and docs/bapp-store-requirements.md remains useful context. The original Gradle starter is preserved in Git; the user explicitly requested Maven.
+## Build and test
+
+`pom.xml` is the sole active build (JDK 21, Maven 3.9+). Leftover `gradle/`, `.gradle/`, `build/` dirs on disk are ignored starter remnants — never reintroduce a Gradle build.
+
+```sh
+mvn test                                   # unit tests (headless)
+mvn clean verify                           # tests + shaded jar
+mvn -Dtest=CoreTest test                   # one test class
+mvn -Dtest=CoreTest#methodName test        # one test method
+mvn -o clean verify                        # offline once deps are cached
+mvn -Dtest=UiTest -Dctw.uiPreview=true test   # renders target/ui-preview*.png (needs a display)
+```
+
+- Load `target/ChangeTheWorld-0.2.0.jar` in Burp, never `original-ChangeTheWorld-0.2.0.jar`. The jar must contain `Extension.class` and must not contain `burp/api/montoya/` (Montoya is `provided`; Gson and RSyntaxTextArea are shaded into `changetheworld.internal.*`).
+- Mockito runs as a Surefire `-javaagent` from the local Maven repo (see `pom.xml` argLine); a custom `-Dmaven.repo.local` must still contain mockito-core 5.20.0.
+- UI tests mock Burp's native editors and run Swing work on the EDT.
+- CI (`.github/workflows/ci.yml`) runs `mvn clean verify` plus the jar-content check on pushes to main and on PRs. Releasing: bump the pom `version` and `finalName`, then push a tag `v<version>`; `release.yml` refuses a tag that doesn't match the pom version and attaches the shaded jar to a GitHub release.
+- Unit tests do not prove live Burp behavior; docs/MANUAL_TESTS.md needs a running Burp and must not be marked passed from unit tests.
+
+## Architecture (big picture)
+
+Entry point `src/main/java/Extension.java`; everything else in `src/main/java/changetheworld/`.
+
+- **One general `HttpHandler`** (`OverrideHttpHandler`), registered once. Every callback first checks `toolSource().isFromTool(ToolType.PROXY)`; other tools get the original message unchanged. Do not add a second Proxy handler/modifier.
+- **Decision made once, at request time.** `RuleEngine` publishes immutable ordered snapshots of precompiled `Rule.Compiled`; first enabled match wins, later rules are never tried. In-flight responses are never re-matched against edited rules.
+- **Two execution modes:**
+  - *Immediate* — build a complete native `HttpResponse` (`Content` normalizes headers/length/encoding) and return `RequestToBeSentAction.spoof(...)`. No upstream request. Any failure → generic local no-store 502 (or drop); **never fall back to upstream**.
+  - *Upstream* (default) — store the decision in `PendingOverrides` keyed by message ID (bounded: 512 entries / ~64 MiB / 10-min lazy expiry), continue the request, then consume it once in `handleHttpResponseReceived` and swap the body via `ResponseOverrides`. Any failure → original response (**fail-open**).
+- **Load-time capability check:** `Extension` builds a local 204 and verifies the spoof factory returns `SPOOF_RESPONSE`; if not, it logs "update required" and registers nothing.
+- **Persistence:** `Configuration`/`ProjectStore` store versioned JSON (schema 2, migrates schema 1) in Montoya project `extensionData` under the key `changetheworld.config.v1` (key name ≠ schema version; keep it). No global preferences.
+- **Threading:** `Workspace` owns a single daemon background I/O worker (16-slot queue) for import/export/project data. Immediate-mode file reads happen in the HTTP callback, bounded by 4 nonblocking permits. No application disk I/O on Swing's EDT.
+- **UI:** `MainPanel` + `CodeEditor` (RSyntaxTextArea), `TrafficMenu`/`BodyDecoder` create rule drafts from traffic, `Diagnostics` holds session-only hit counts and sanitized activity. Keep core matching/content code Swing-independent.
+
+## Hard constraints
+
+Preserve Proxy-only scope, immutable request-stage decisions, bounded I/O, upstream fail-open and immediate local-error/no-upstream-fallback behavior. No listeners, local redirects/mock servers, extra outbound requests, global preferences for project data, arbitrary scripts or legacy Burp APIs. Unload must close the handler, clear pending decisions and stop the worker/timers/listeners.
+
+Verify Montoya signatures against the actual 2026.7 artifact (e.g. `javap` on the jar) and the official Javadoc linked in docs/ARCHITECTURE.md; docs/resources.md and docs/bapp-store-requirements.md give extra context.
+
+Do not commit captured HTTP traffic or local rule backups.
