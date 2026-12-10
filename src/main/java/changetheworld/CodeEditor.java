@@ -1,11 +1,15 @@
 package changetheworld;
 
+import com.google.gson.*;
+import com.google.gson.stream.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.List;
+import java.util.concurrent.*;
 import java.util.regex.*;
 import javax.swing.*;
 import javax.swing.event.*;
@@ -15,6 +19,10 @@ import org.fife.ui.rtextarea.*;
 
 /** Swing source editor. Search is explicit and match decorations are bounded. */
 public final class CodeEditor extends JPanel implements AutoCloseable {
+  private static final int ASYNC_THRESHOLD = 256 * 1024;
+  private static final int LARGE_THRESHOLD = 1024 * 1024;
+  private static final int LONG_LINE_THRESHOLD = 10_000;
+
   private final RSyntaxTextArea area = new RSyntaxTextArea();
   private final RTextScrollPane scroll = new RTextScrollPane(area, true);
   private final JComboBox<String> language =
@@ -25,15 +33,41 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
   private final JTextField find = new JTextField(14), replacement = new JTextField(14);
   private final JCheckBox matchCase = new JCheckBox("Case"),
       regex = new JCheckBox("Regex"),
-      wholeWord = new JCheckBox("Word");
+      wholeWord = new JCheckBox("Word"),
+      wrap = new JCheckBox("Wrap");
   private final JPanel search = new JPanel(new GridBagLayout());
+  private final JPanel largeBanner = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 3));
   private final JLabel replaceLabel = new JLabel("Replace");
   private final JPanel replaceRow = new JPanel(new BorderLayout(6, 0));
   private final JLabel result = new JLabel("Ctrl+F to find · Ctrl+H to replace"),
       position = new JLabel("Ln 1, Col 1");
   private final List<Object> highlights = new ArrayList<>();
+  private final List<Runnable> contentListeners = new ArrayList<>();
+  private final ExecutorService worker =
+      Executors.newSingleThreadExecutor(
+          task -> {
+            Thread thread = new Thread(task, "ChangeTheWorld-editor");
+            thread.setDaemon(true);
+            return thread;
+          });
+  private final DocumentListener documentListener =
+      new DocumentListener() {
+        public void insertUpdate(DocumentEvent e) {
+          documentChanged();
+        }
+
+        public void removeUpdate(DocumentEvent e) {
+          documentChanged();
+        }
+
+        public void changedUpdate(DocumentEvent e) {}
+      };
   private String automaticStyle = SyntaxConstants.SYNTAX_STYLE_NONE;
   private Color matchColor = new Color(255, 230, 155);
+  private volatile boolean loading, closed;
+  private volatile int generation;
+  private boolean programmaticLoad, largeMode, highlightingEnabled;
+  private long revision;
 
   public CodeEditor(Font font) {
     super(new BorderLayout());
@@ -58,19 +92,28 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
     toolbar.add(new JLabel("Language"));
     toolbar.add(language);
     toolbar.add(palette);
-    JCheckBox wrap = new JCheckBox("Wrap");
+    wrap.setName("editor.wrap");
     wrap.addActionListener(e -> area.setLineWrap(wrap.isSelected()));
     toolbar.add(wrap);
     button(toolbar, "Find / Replace", () -> showSearch(true));
+    button(toolbar, "Format JSON", this::formatJson);
     button(toolbar, "A−", () -> zoom(-1));
     button(toolbar, "A+", () -> zoom(1));
-    language.addActionListener(e -> updateLanguage());
+    language.addActionListener(e -> {
+      if (!programmaticLoad) updateLanguage();
+    });
     palette.addActionListener(e -> applyTheme());
     var top = new JPanel(new BorderLayout());
     top.add(toolbar, BorderLayout.NORTH);
     buildSearch();
     search.setVisible(false);
     top.add(search, BorderLayout.CENTER);
+    largeBanner.setName("editor.largeBanner");
+    largeBanner.add(new JLabel("Large content: highlighting and folding are off"));
+    button(largeBanner, "Enable highlighting", this::enableHighlighting)
+        .setName("editor.enableHighlighting");
+    largeBanner.setVisible(false);
+    top.add(largeBanner, BorderLayout.SOUTH);
     add(top, BorderLayout.NORTH);
     add(scroll, BorderLayout.CENTER);
     JPanel footer = new JPanel(new BorderLayout(8, 0));
@@ -78,26 +121,9 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
     footer.add(result, BorderLayout.CENTER);
     footer.add(position, BorderLayout.EAST);
     add(footer, BorderLayout.SOUTH);
+    result.setName("editor.status");
     area.addCaretListener(e -> updatePosition());
-    area.getDocument()
-        .addDocumentListener(
-            new DocumentListener() {
-              public void insertUpdate(DocumentEvent e) {
-                changed();
-              }
-
-              public void removeUpdate(DocumentEvent e) {
-                changed();
-              }
-
-              public void changedUpdate(DocumentEvent e) {}
-
-              private void changed() {
-                clearHighlights();
-                area.setMarkOccurrences(area.getDocument().getLength() <= 1024 * 1024);
-                updatePosition();
-              }
-            });
+    area.getDocument().addDocumentListener(documentListener);
     bind("control F", () -> showSearch(false));
     bind("meta F", () -> showSearch(false));
     bind("control H", () -> showSearch(true));
@@ -153,11 +179,12 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
     regex.setName("editor.regex");
   }
 
-  private static void button(Container parent, String text, Runnable action) {
+  private static JButton button(Container parent, String text, Runnable action) {
     JButton b = new JButton(text);
     b.setFocusable(false);
     b.addActionListener(e -> action.run());
     parent.add(b);
+    return b;
   }
 
   private void bind(String key, Runnable action) {
@@ -184,18 +211,178 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
   }
 
   public void setSource(String content, String mime, String path) {
-    area.setText(content);
-    area.setCaretPosition(0);
-    area.discardAllEdits();
+    int currentGeneration = ++generation;
     automaticStyle = styleFor(mime, path);
-    language.setSelectedIndex(0);
-    updateLanguage();
-    result.setText("Ctrl+F to find · Ctrl+H to replace");
+    programmaticLoad = true;
+    try {
+      language.setSelectedIndex(0);
+    } finally {
+      programmaticLoad = false;
+    }
+    if (content.length() <= ASYNC_THRESHOLD) {
+      loading = false;
+      area.setEditable(true);
+      String style = selectedStyle();
+      RSyntaxDocument document = new RSyntaxDocument(style);
+      programmaticLoad = true;
+      try {
+        document.insertString(0, content, null);
+        area.getDocument().removeDocumentListener(documentListener);
+        area.setDocument(document);
+        document.addDocumentListener(documentListener);
+        resetLargeMode();
+        updateLanguage();
+        area.setCaretPosition(0);
+        area.discardAllEdits();
+        revision++;
+      } catch (BadLocationException impossible) {
+        throw new AssertionError(impossible);
+      } finally {
+        programmaticLoad = false;
+      }
+      result.setText("Ctrl+F to find · Ctrl+H to replace");
+      if (!largeMode)
+        worker.execute(
+            () -> {
+              boolean longLine = hasLongLine(content);
+              SwingUtilities.invokeLater(
+                  () -> {
+                    if (!closed && generation == currentGeneration && longLine && !largeMode)
+                      enterLargeMode();
+                  });
+            });
+      return;
+    }
+
+    loading = true;
+    area.setEditable(false);
+    result.setText("Loading…");
+    String style = selectedStyle();
+    if (content.length() > LARGE_THRESHOLD) enterLargeMode();
+    // Show an empty read-only buffer instead of the previous rule's content while loading.
+    area.getDocument().removeDocumentListener(documentListener);
+    area.setDocument(new RSyntaxDocument(SyntaxConstants.SYNTAX_STYLE_NONE));
+    worker.execute(
+        () -> {
+          if (closed || generation != currentGeneration) return; // superseded: skip the copy
+          boolean large = content.length() > LARGE_THRESHOLD || hasLongLine(content);
+          RSyntaxDocument document =
+              new RSyntaxDocument(large ? SyntaxConstants.SYNTAX_STYLE_NONE : style);
+          try {
+            document.insertString(0, content, null);
+          } catch (BadLocationException impossible) {
+            throw new AssertionError(impossible);
+          }
+          SwingUtilities.invokeLater(() -> applyLoadedDocument(currentGeneration, document, large));
+        });
+  }
+
+  public boolean isLoading() {
+    return loading;
+  }
+
+  boolean isLargeMode() {
+    return largeMode;
+  }
+
+  public void addContentListener(Runnable listener) {
+    contentListeners.add(Objects.requireNonNull(listener));
   }
 
   public void setContentHint(String mime, String path) {
     automaticStyle = styleFor(mime, path);
     updateLanguage();
+  }
+
+  private void applyLoadedDocument(int loadedGeneration, RSyntaxDocument document, boolean large) {
+    if (closed || generation != loadedGeneration) return;
+    programmaticLoad = true;
+    try {
+      area.getDocument().removeDocumentListener(documentListener);
+      if (large) enterLargeMode();
+      area.setDocument(document);
+      document.addDocumentListener(documentListener);
+      if (!large) {
+        resetLargeMode();
+        updateLanguage();
+      }
+      area.setCaretPosition(0);
+      area.discardAllEdits();
+      revision++;
+      loading = false;
+      area.setEditable(true);
+      result.setText("Ctrl+F to find · Ctrl+H to replace");
+      updatePosition();
+    } finally {
+      programmaticLoad = false;
+    }
+  }
+
+  private static boolean hasLongLine(String content) {
+    int lineLength = 0;
+    for (int i = 0; i < content.length(); i++) {
+      char c = content.charAt(i);
+      if (c == '\n' || c == '\r') lineLength = 0;
+      else if (++lineLength > LONG_LINE_THRESHOLD) return true;
+    }
+    return false;
+  }
+
+  private void documentChanged() {
+    if (programmaticLoad) return;
+    revision++;
+    clearHighlights();
+    if (!largeMode && area.getDocument().getLength() > LARGE_THRESHOLD) enterLargeMode();
+    updatePosition();
+    for (Runnable listener : List.copyOf(contentListeners)) listener.run();
+  }
+
+  private void enterLargeMode() {
+    largeMode = true;
+    highlightingEnabled = false;
+    area.setCodeFoldingEnabled(false);
+    scroll.setFoldIndicatorEnabled(false);
+    area.setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_NONE);
+    area.setBracketMatchingEnabled(false);
+    area.setPaintMatchedBracketPair(false);
+    area.setHighlightCurrentLine(false);
+    area.setMarkOccurrences(false);
+    area.setLineWrap(false);
+    wrap.setSelected(false);
+    wrap.setEnabled(false);
+    largeBanner.setVisible(true);
+    revalidate();
+  }
+
+  private void resetLargeMode() {
+    largeMode = false;
+    highlightingEnabled = false;
+    area.setCodeFoldingEnabled(true);
+    scroll.setFoldIndicatorEnabled(true);
+    area.setBracketMatchingEnabled(true);
+    area.setPaintMatchedBracketPair(true);
+    area.setHighlightCurrentLine(true);
+    area.setMarkOccurrences(true);
+    area.setLineWrap(wrap.isSelected());
+    wrap.setEnabled(true);
+    largeBanner.setVisible(false);
+  }
+
+  private void enableHighlighting() {
+    if (!largeMode) return;
+    if (loading) {
+      result.setText("Editor is still loading");
+      return;
+    }
+    highlightingEnabled = true;
+    area.setCodeFoldingEnabled(true);
+    scroll.setFoldIndicatorEnabled(true);
+    area.setBracketMatchingEnabled(true);
+    area.setPaintMatchedBracketPair(true);
+    area.setHighlightCurrentLine(true);
+    area.setMarkOccurrences(true);
+    updateLanguage();
+    largeBanner.setVisible(false);
   }
 
   public static String styleFor(String mime, String path) {
@@ -217,15 +404,19 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
 
   private void updateLanguage() {
     area.setSyntaxEditingStyle(
-        switch (language.getSelectedIndex()) {
-          case 1 -> SyntaxConstants.SYNTAX_STYLE_JAVASCRIPT;
-          case 2 -> SyntaxConstants.SYNTAX_STYLE_JSON;
-          case 3 -> SyntaxConstants.SYNTAX_STYLE_HTML;
-          case 4 -> SyntaxConstants.SYNTAX_STYLE_CSS;
-          case 5 -> SyntaxConstants.SYNTAX_STYLE_XML;
-          case 6 -> SyntaxConstants.SYNTAX_STYLE_NONE;
-          default -> automaticStyle;
-        });
+        largeMode && !highlightingEnabled ? SyntaxConstants.SYNTAX_STYLE_NONE : selectedStyle());
+  }
+
+  private String selectedStyle() {
+    return switch (language.getSelectedIndex()) {
+      case 1 -> SyntaxConstants.SYNTAX_STYLE_JAVASCRIPT;
+      case 2 -> SyntaxConstants.SYNTAX_STYLE_JSON;
+      case 3 -> SyntaxConstants.SYNTAX_STYLE_HTML;
+      case 4 -> SyntaxConstants.SYNTAX_STYLE_CSS;
+      case 5 -> SyntaxConstants.SYNTAX_STYLE_XML;
+      case 6 -> SyntaxConstants.SYNTAX_STYLE_NONE;
+      default -> automaticStyle;
+    };
   }
 
   public void applyTheme() {
@@ -352,40 +543,163 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
     }
   }
 
+  public void formatJson() {
+    if (loading) {
+      result.setText("Editor is still loading");
+      return;
+    }
+    Snapshot snapshot = snapshot();
+    result.setText("Formatting JSON…");
+    if (snapshot.text().length() <= ASYNC_THRESHOLD) {
+      try {
+        applyText(snapshot, formatJson(snapshot.text()), "JSON formatted · Ctrl+Z to undo");
+      } catch (RuntimeException e) {
+        result.setText("Invalid JSON: " + readableMessage(e));
+      }
+      return;
+    }
+    worker.execute(
+        () -> {
+          try {
+            String formatted = formatJson(snapshot.text());
+            SwingUtilities.invokeLater(
+                () -> applyText(snapshot, formatted, "JSON formatted · Ctrl+Z to undo"));
+          } catch (RuntimeException e) {
+            SwingUtilities.invokeLater(
+                () -> {
+                  if (!closed)
+                    result.setText(
+                        sameSnapshot(snapshot)
+                            ? "Invalid JSON: " + readableMessage(e)
+                            : "Text changed; run again");
+                });
+          }
+        });
+  }
+
+  private static String formatJson(String text) {
+    if (text.getBytes(StandardCharsets.UTF_8).length > Content.MAX_BODY)
+      throw new IllegalArgumentException("content exceeds 16 MiB");
+    if (text.isBlank()) throw new JsonSyntaxException("empty input");
+    JsonReader reader = new JsonReader(new StringReader(text));
+    reader.setStrictness(Strictness.STRICT);
+    JsonElement json = JsonParser.parseReader(reader);
+    String formatted =
+        new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create().toJson(json);
+    if (formatted.getBytes(StandardCharsets.UTF_8).length > Content.MAX_BODY)
+      throw new IllegalArgumentException("formatted content exceeds 16 MiB");
+    return formatted;
+  }
+
   public void replaceAll() {
     if (find.getText().isEmpty()) return;
+    if (loading) {
+      result.setText("Editor is still loading");
+      return;
+    }
     try {
-      Matcher m = pattern().matcher(area.getText());
-      StringBuilder output = new StringBuilder();
-      int count = 0;
+      Pattern compiled = pattern();
       String value =
           regex.isSelected()
               ? replacement.getText()
               : Matcher.quoteReplacement(replacement.getText());
       if (value.length() > 8192) throw new IllegalArgumentException("Replacement text is too long");
-      while (m.find()) {
-        m.appendReplacement(output, value);
-        count++;
-        if (output.length() > Content.MAX_BODY)
-          throw new IllegalArgumentException("Replacement exceeds 16 MiB");
-      }
-      m.appendTail(output);
-      String text = output.toString();
-      if (text.getBytes(StandardCharsets.UTF_8).length > Content.MAX_BODY)
-        throw new IllegalArgumentException("Replacement exceeds 16 MiB");
-      if (count > 0) {
-        area.beginAtomicEdit();
-        try {
-          area.setText(text);
-        } finally {
-          area.endAtomicEdit();
-        }
-      }
-      result.setText(count + " replacements · Ctrl+Z to undo");
+      Snapshot snapshot = snapshot();
+      result.setText("Replacing…");
+      worker.execute(
+          () -> {
+            try {
+              Replacement replaced = replace(snapshot.text(), compiled, value);
+              SwingUtilities.invokeLater(
+                  () -> {
+                    if (!sameSnapshot(snapshot)) {
+                      result.setText("Text changed; run again");
+                      return;
+                    }
+                    if (replaced.count() > 0)
+                      applyText(
+                          snapshot,
+                          replaced.text(),
+                          replaced.count() + " replacements · Ctrl+Z to undo");
+                    else result.setText("0 replacements · Ctrl+Z to undo");
+                  });
+            } catch (TimedCharSequence.Timeout e) {
+              SwingUtilities.invokeLater(
+                  () -> {
+                    if (!closed)
+                      result.setText(
+                          sameSnapshot(snapshot)
+                              ? "Replace cancelled: pattern too slow"
+                              : "Text changed; run again");
+                  });
+            } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
+              SwingUtilities.invokeLater(
+                  () -> {
+                    if (!closed)
+                      result.setText(
+                          sameSnapshot(snapshot)
+                              ? "Replace cancelled: invalid pattern, group or size limit"
+                              : "Text changed; run again");
+                  });
+            }
+          });
     } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
       result.setText("Replace cancelled: invalid pattern, group or size limit");
     }
   }
+
+  private static Replacement replace(String source, Pattern pattern, String value) {
+    Matcher matcher =
+        pattern.matcher(
+            new TimedCharSequence(source, System.nanoTime() + TimeUnit.SECONDS.toNanos(5)));
+    StringBuilder output = new StringBuilder(source.length());
+    int count = 0;
+    while (matcher.find()) {
+      matcher.appendReplacement(output, value);
+      count++;
+      if (output.length() > Content.MAX_BODY)
+        throw new IllegalArgumentException("Replacement exceeds 16 MiB");
+    }
+    matcher.appendTail(output);
+    String text = output.toString();
+    if (text.getBytes(StandardCharsets.UTF_8).length > Content.MAX_BODY)
+      throw new IllegalArgumentException("Replacement exceeds 16 MiB");
+    return new Replacement(text, count);
+  }
+
+  private Snapshot snapshot() {
+    return new Snapshot(area.getDocument(), revision, generation, area.getText());
+  }
+
+  private boolean sameSnapshot(Snapshot snapshot) {
+    return !closed
+        && area.getDocument() == snapshot.document()
+        && revision == snapshot.revision()
+        && generation == snapshot.generation();
+  }
+
+  private void applyText(Snapshot snapshot, String text, String message) {
+    if (!sameSnapshot(snapshot)) {
+      result.setText("Text changed; run again");
+      return;
+    }
+    area.beginAtomicEdit();
+    try {
+      area.setText(text);
+    } finally {
+      area.endAtomicEdit();
+    }
+    result.setText(message);
+  }
+
+  private static String readableMessage(RuntimeException error) {
+    String message = error.getMessage();
+    return message == null || message.isBlank() ? "invalid syntax" : message;
+  }
+
+  private record Snapshot(Document document, long revision, int generation, String text) {}
+
+  private record Replacement(String text, int count) {}
 
   private void updatePosition() {
     try {
@@ -404,7 +718,13 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
 
   @Override
   public void close() {
+    closed = true;
+    generation++;
+    loading = false;
+    worker.shutdownNow();
     clearHighlights();
+    area.getDocument().removeDocumentListener(documentListener);
+    contentListeners.clear();
     area.setMarkOccurrences(false);
     area.setCodeFoldingEnabled(false);
     area.clearParsers();

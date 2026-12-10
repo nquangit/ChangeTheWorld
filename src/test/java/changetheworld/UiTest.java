@@ -14,6 +14,58 @@ import org.junit.jupiter.api.Test;
 
 class UiTest {
   @Test
+  void saveRefusesWhileInlineEditorIsLoading() throws Exception {
+    MontoyaApi api = mock(MontoyaApi.class, RETURNS_DEEP_STUBS);
+    HttpResponseEditor editor = mock(HttpResponseEditor.class);
+    when(editor.uiComponent()).thenReturn(new JPanel());
+    when(api.userInterface().createHttpResponseEditor()).thenReturn(editor);
+    when(api.userInterface().currentEditorFont())
+        .thenReturn(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+    Workspace work = new Workspace(api);
+    AtomicReference<MainPanel> panel = new AtomicReference<>();
+    try {
+      SwingUtilities.invokeAndWait(
+          () -> {
+            try (var responses = mockStatic(HttpResponse.class);
+                var bytesFactory = mockStatic(ByteArray.class)) {
+              ByteArray bytes = mock(ByteArray.class);
+              bytesFactory.when(() -> ByteArray.byteArray(any(byte[].class))).thenReturn(bytes);
+              responses
+                  .when(() -> HttpResponse.httpResponse(any(ByteArray.class)))
+                  .thenReturn(mock(HttpResponse.class));
+              MainPanel p = new MainPanel(work);
+              panel.set(p);
+              Rule seed = CoreTest.rule();
+              p.newDraft(
+                  new Rule(
+                      seed.id(),
+                      seed.enabled(),
+                      seed.name(),
+                      seed.protocol(),
+                      seed.host(),
+                      seed.port(),
+                      seed.method(),
+                      seed.path(),
+                      seed.matchQuery(),
+                      seed.mode(),
+                      Rule.OverrideType.INLINE_BODY,
+                      "x".repeat(2 * 1024 * 1024),
+                      "",
+                      "text/plain",
+                      seed.noCache()));
+              find(p, JButton.class, "Save").doClick();
+              assertTrue(work.engine.configuration().rules().isEmpty());
+              assertEquals(
+                  "Editor is still loading", ((JLabel) CodeEditorTest.named(p, "rule.status")).getText());
+            }
+          });
+    } finally {
+      if (panel.get() != null) SwingUtilities.invokeAndWait(panel.get()::close);
+      work.close();
+    }
+  }
+
+  @Test
   void edtDraftSaveAndGlobalSwitch() throws Exception {
     MontoyaApi api = mock(MontoyaApi.class, RETURNS_DEEP_STUBS);
     HttpResponseEditor editor = mock(HttpResponseEditor.class);

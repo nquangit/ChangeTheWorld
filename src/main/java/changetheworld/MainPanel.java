@@ -250,6 +250,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
           selectId(editing);
         });
     actions.add(saveActions, BorderLayout.WEST);
+    status.setName("rule.status");
     status.setMinimumSize(new Dimension(0, 20));
     actions.add(status, BorderLayout.CENTER);
     detail.add(actions, BorderLayout.SOUTH);
@@ -306,7 +307,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
         };
     for (JTextField f : List.of(name, host, method, path, file, contentType))
       f.getDocument().addDocumentListener(listener);
-    inline.getDocument().addDocumentListener(listener);
+    sourceEditor.addContentListener(this::changed);
     responseHeaders.getDocument().addDocumentListener(listener);
     for (var box : List.of(protocol, mode, type, execution))
       box.addActionListener(
@@ -726,6 +727,10 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private void save() {
     try {
       Rule.OverrideType t = (Rule.OverrideType) type.getSelectedItem();
+      if (sourceEditor.isLoading()) {
+        status.setText("Editor is still loading");
+        return;
+      }
       String content = t == Rule.OverrideType.RAW_HTTP_RESPONSE ? rawText() : inline.getText();
       Rule r =
           new Rule(
