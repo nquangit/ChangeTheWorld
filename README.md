@@ -1,5 +1,7 @@
 # ChangeTheWorld 0.2.0
 
+**English** · [Tiếng Việt](README.vi.md)
+
 A Java 21 Burp Suite extension for replacing **Proxy response bodies** with inline UTF-8 text, current local file bytes or a complete raw HTTP response. Built with **Maven** and Montoya **2026.7**.
 
 No local mock server, extra listening port, request tunneling or extra outbound request is used. Burp's SOCKS/upstream configuration is untouched. **Respond immediately suppresses a matching HTTP request and returns configured content using Montoya's native spoof action. Replace upstream response retains the original behavior and waits for upstream.** Repeater, Intruder, Scanner and extension-generated HTTP traffic are outside the handler's scope.

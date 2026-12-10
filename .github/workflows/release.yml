@@ -28,7 +28,11 @@ jobs:
           jar tf target/ChangeTheWorld-*.jar > jar.txt
           grep -qx 'Extension.class' jar.txt
           ! grep -q '^burp/api/montoya/' jar.txt
+      - name: Release notes from CHANGELOG
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p=($2==v)} p&&!/^## /' CHANGELOG.md | sed '/./,$!d' > notes.md
+          [ -s notes.md ] || { echo "CHANGELOG.md has no '## ${GITHUB_REF_NAME#v}' section"; exit 1; }
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" target/ChangeTheWorld-*.jar --title "ChangeTheWorld $GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" target/ChangeTheWorld-*.jar --title "ChangeTheWorld $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
