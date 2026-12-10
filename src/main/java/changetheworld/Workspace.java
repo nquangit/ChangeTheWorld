@@ -145,7 +145,8 @@ public final class Workspace implements AutoCloseable {
                         + config.enabled(),
                     false);
               onEdt(() -> onEdtSuccess.accept(config));
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | StackOverflowError e) {
+              // Deeply nested regexes can overflow Pattern.compile; never leave the UI locked.
               String message = e.getMessage();
               onEdt(
                   () ->

@@ -1317,7 +1317,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
               }
             }
           }
-          selectId(rule.id());
+          selectId(editing);
           status.setText(value ? "Rule enabled" : "Rule disabled");
         },
         message -> {

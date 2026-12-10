@@ -45,6 +45,8 @@ final class ConditionTable extends JTable {
   }
 
   void setConditions(List<MatchCondition> conditions) {
+    // An open cell editor would otherwise commit its text into the newly loaded rule.
+    if (isEditing()) getCellEditor().cancelCellEditing();
     conditionsModel.setConditions(conditions);
   }
 

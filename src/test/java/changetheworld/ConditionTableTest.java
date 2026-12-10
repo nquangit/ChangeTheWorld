@@ -9,6 +9,23 @@ import org.junit.jupiter.api.Test;
 
 class ConditionTableTest {
   @Test
+  void loadingNewConditionsCancelsAnOpenCellEdit() throws Exception {
+    SwingUtilities.invokeAndWait(
+        () -> {
+          ConditionTable table = new ConditionTable(() -> {});
+          MatchCondition first =
+              new MatchCondition(MatchCondition.Field.HEADER, "A", MatchCondition.Operator.EQUALS, "a", false);
+          MatchCondition next =
+              new MatchCondition(MatchCondition.Field.HEADER, "B", MatchCondition.Operator.EQUALS, "b", false);
+          table.setConditions(List.of(first));
+          assertTrue(table.editCellAt(0, ConditionTable.VALUE_COLUMN));
+          table.setConditions(List.of(next));
+          assertFalse(table.isEditing());
+          assertEquals(List.of(next), table.conditions());
+        });
+  }
+
+  @Test
   void bodyDisablesNameAndExistsDisablesValue() throws Exception {
     SwingUtilities.invokeAndWait(
         () -> {

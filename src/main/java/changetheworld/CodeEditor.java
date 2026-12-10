@@ -564,7 +564,7 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
             String formatted = formatJson(snapshot.text());
             SwingUtilities.invokeLater(
                 () -> applyText(snapshot, formatted, "JSON formatted · Ctrl+Z to undo"));
-          } catch (RuntimeException e) {
+          } catch (RuntimeException | StackOverflowError e) {
             SwingUtilities.invokeLater(
                 () -> {
                   if (!closed)
@@ -632,7 +632,7 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
                               ? "Replace cancelled: pattern too slow"
                               : "Text changed; run again");
                   });
-            } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
+            } catch (IllegalArgumentException | IndexOutOfBoundsException | StackOverflowError e) {
               SwingUtilities.invokeLater(
                   () -> {
                     if (!closed)
@@ -692,7 +692,7 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
     result.setText(message);
   }
 
-  private static String readableMessage(RuntimeException error) {
+  private static String readableMessage(Throwable error) {
     String message = error.getMessage();
     return message == null || message.isBlank() ? "invalid syntax" : message;
   }

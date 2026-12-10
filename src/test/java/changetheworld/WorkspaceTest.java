@@ -66,6 +66,23 @@ class WorkspaceTest {
   }
 
   @Test
+  void applyReportsStackOverflowInsteadOfLeavingTheUiLocked() throws Exception {
+    Workspace work = new Workspace(mock(MontoyaApi.class, RETURNS_DEEP_STUBS));
+    CountDownLatch done = new CountDownLatch(1);
+    try {
+      work.apply(
+          () -> {
+            throw new StackOverflowError();
+          },
+          ignored -> fail("configuration was activated"),
+          message -> done.countDown());
+      assertTimeoutPreemptively(Duration.ofSeconds(3), () -> done.await());
+    } finally {
+      work.close();
+    }
+  }
+
+  @Test
   void applyDoesNotCallBackAfterWorkspaceIsClosed() throws Exception {
     Workspace work = new Workspace(mock(MontoyaApi.class, RETURNS_DEEP_STUBS));
     AtomicInteger callbacks = new AtomicInteger();

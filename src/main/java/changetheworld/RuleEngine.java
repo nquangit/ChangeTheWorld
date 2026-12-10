@@ -59,6 +59,11 @@ public final class RuleEngine {
 
   public List<Explanation> explain(MatchInput input) {
     Snapshot current = snapshot.get();
+    Rule.Request request = input.request();
+    if (request.path().length() > 16384 || request.host().length() > 1024)
+      return current.rules.stream()
+          .map(r -> new Explanation(r.rule().name(), false, "request too long to match", false))
+          .toList();
     List<Explanation> result = new ArrayList<>(current.rules.size());
     boolean won = false;
     for (Rule.Compiled compiled : current.rules) {

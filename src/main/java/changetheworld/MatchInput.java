@@ -58,11 +58,11 @@ public final class MatchInput {
             int equals = pair.indexOf('=');
             String name = equals < 0 ? pair : pair.substring(0, equals);
             String value = equals < 0 ? "" : pair.substring(equals + 1);
-            add(values, name, decode(value));
+            add(values, decode(name), decode(value));
           }
       } else {
         for (var parameter : data.parameters(HttpParameterType.URL))
-          add(values, parameter.name(), decode(parameter.value()));
+          add(values, decode(parameter.name()), decode(parameter.value()));
       }
       return query = Data.ok(freeze(values));
     } catch (RuntimeException e) {
