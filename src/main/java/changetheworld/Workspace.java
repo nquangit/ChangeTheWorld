@@ -1,6 +1,8 @@
 package changetheworld;
 
 import burp.api.montoya.MontoyaApi;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.SwingUtilities;
@@ -25,6 +27,7 @@ public final class Workspace implements AutoCloseable {
           });
   private final AtomicBoolean closed = new AtomicBoolean();
   private final AtomicBoolean saveRequested = new AtomicBoolean();
+  private final Object activationLock = new Object();
   private volatile MainPanel panel;
 
   public Workspace(MontoyaApi api) {
@@ -69,10 +72,12 @@ public final class Workspace implements AutoCloseable {
   }
 
   public void update(Configuration config) {
-    if (closed.get()) return;
-    saveRequested.set(true);
-    engine.update(config);
-    diagnostics.retainRules(config.rules());
+    synchronized (activationLock) {
+      if (closed.get()) return;
+      saveRequested.set(true);
+      engine.update(config);
+      diagnostics.retainRules(config.rules());
+    }
     background(
         () -> {
           if (store != null)
@@ -92,6 +97,56 @@ public final class Workspace implements AutoCloseable {
                     + config.enabled(),
                 false);
         });
+  }
+
+  public void apply(
+      Supplier<Configuration> build,
+      Consumer<Configuration> onEdtSuccess,
+      Consumer<String> onEdtError) {
+    if (closed.get()) return;
+    try {
+      io.execute(
+          () -> {
+            if (closed.get()) return;
+            try {
+              Configuration config = build.get();
+              synchronized (activationLock) {
+                if (closed.get()) return;
+                saveRequested.set(true);
+                engine.update(config);
+                diagnostics.retainRules(config.rules());
+              }
+              if (store != null)
+                try {
+                  store.save(config);
+                } catch (RuntimeException e) {
+                  diagnostics.message(
+                      "Project save failed; configuration remains active in memory. Export JSON"
+                          + " for backup.",
+                      true);
+                }
+              if (config.debug())
+                diagnostics.message(
+                    "Configuration activated: rules="
+                        + config.rules().size()
+                        + " engine="
+                        + config.enabled(),
+                    false);
+              onEdt(() -> onEdtSuccess.accept(config));
+            } catch (RuntimeException e) {
+              String message = e.getMessage();
+              onEdt(
+                  () ->
+                      onEdtError.accept(
+                          message == null || message.isBlank()
+                              ? e.getClass().getSimpleName()
+                              : message));
+            }
+          });
+    } catch (RejectedExecutionException e) {
+      diagnostics.message("I/O queue full; operation not queued. Retry the action.", true);
+      onEdt(() -> onEdtError.accept("I/O queue full. Retry the action."));
+    }
   }
 
   public void background(Runnable task) {
@@ -134,8 +189,11 @@ public final class Workspace implements AutoCloseable {
   @Override
   public void close() {
     if (!closed.compareAndSet(false, true)) return;
-    Configuration latest = engine.configuration();
-    engine.update(new Configuration(2, false, false, java.util.List.of()));
+    Configuration latest;
+    synchronized (activationLock) {
+      latest = engine.configuration();
+      engine.update(new Configuration(2, false, false, java.util.List.of()));
+    }
     io.getQueue().clear();
     // Flush the latest explicit save instead of losing queued settings during a reload.
     if (saveRequested.get() && store != null)

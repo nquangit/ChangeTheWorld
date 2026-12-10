@@ -4,12 +4,14 @@ import burp.api.montoya.logging.Logging;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 public final class Diagnostics {
   private final Logging logging;
   private final Map<UUID, LongAdder> hits = new ConcurrentHashMap<>();
   private final ArrayDeque<String> events = new ArrayDeque<>();
+  private final AtomicLong version = new AtomicLong();
 
   public Diagnostics(Logging logging) {
     this.logging = logging;
@@ -24,6 +26,10 @@ public final class Diagnostics {
   public long hits(UUID id) {
     var h = hits.get(id);
     return h == null ? 0 : h.sum();
+  }
+
+  public long version() {
+    return version.get();
   }
 
   public void record(Rule rule, Rule.Request request, boolean success, String reason) {
@@ -53,6 +59,7 @@ public final class Diagnostics {
       if (events.size() >= 300) events.removeFirst();
       events.addLast(event);
     }
+    version.incrementAndGet();
     if (error) logging.logToError(event);
     else logging.logToOutput(event);
   }

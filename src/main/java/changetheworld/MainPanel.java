@@ -8,14 +8,20 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javax.swing.*;
 import javax.swing.event.*;
 import javax.swing.table.AbstractTableModel;
+import javax.swing.table.TableRowSorter;
 
 public final class MainPanel extends JPanel implements AutoCloseable {
   private final Workspace work;
-  private final JTable table;
+  private final RuleTable table;
   private final RulesTable model = new RulesTable();
+  private final TableRowSorter<RulesTable> sorter;
+  private List<Rule> displayedRules;
   private final JCheckBox global = new JCheckBox("Enable overrides"),
       debug = new JCheckBox("Debug diagnostics");
   private final JTextField name = new JTextField(),
@@ -23,7 +29,8 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       method = new JTextField("GET"),
       path = new JTextField("/"),
       file = new JTextField(),
-      contentType = new JTextField();
+      contentType = new JTextField(),
+      filter = new JTextField();
   private final JComboBox<String> protocol = new JComboBox<>(new String[] {"https", "http"});
   private final JSpinner port = new JSpinner(new SpinnerNumberModel(443, 1, 65535, 1));
   private final JComboBox<Rule.MatchMode> mode = new JComboBox<>(Rule.MatchMode.values());
@@ -45,6 +52,40 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       activityToggle = new JToggleButton("Activity"),
       focusToggle = new JToggleButton("Focus editor");
   private final JLabel scope = new JLabel(), ruleCount = new JLabel();
+  private final JLabel validationError = new JLabel();
+  private final List<Component> rawSignalComponents = new ArrayList<>();
+  private final java.awt.event.KeyListener rawKeyListener =
+      new java.awt.event.KeyAdapter() {
+        @Override
+        public void keyTyped(java.awt.event.KeyEvent e) {
+          rawInteraction();
+        }
+
+        @Override
+        public void keyPressed(java.awt.event.KeyEvent e) {
+          int key = e.getKeyCode(), modifiers = e.getModifiersEx();
+          if (key == java.awt.event.KeyEvent.VK_BACK_SPACE
+              || key == java.awt.event.KeyEvent.VK_DELETE
+              || ((modifiers
+                          & (java.awt.event.KeyEvent.CTRL_DOWN_MASK
+                              | java.awt.event.KeyEvent.META_DOWN_MASK))
+                      != 0
+                  && (key == java.awt.event.KeyEvent.VK_V
+                      || key == java.awt.event.KeyEvent.VK_X))) rawInteraction();
+        }
+      };
+  private final java.awt.event.MouseListener rawMouseListener =
+      new java.awt.event.MouseAdapter() {
+        @Override
+        public void mousePressed(java.awt.event.MouseEvent e) {
+          if (e.isPopupTrigger() || SwingUtilities.isRightMouseButton(e)) rawInteraction();
+        }
+      };
+  private final JButton saveButton = new JButton("Save"),
+      discardButton = new JButton("Discard"),
+      addButton = new JButton("Add"),
+      ruleActions = new JButton("Actions ▾"),
+      options = new JButton("Options ▾");
   private final JPanel sidebar;
   private final JSplitPane masterSplit, verticalSplit;
   private int rulesWidth = 330;
@@ -58,19 +99,24 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private final JLabel status = new JLabel("Select a rule or Add. Changes take effect after Save.");
   private final javax.swing.Timer timer;
   private UUID editing;
-  private boolean loading, dirty;
-  private String previousEvents = "";
+  private boolean loading, dirty, pending, ignoreRawModified;
+  private long editRevision, diagnosticsVersion = -1;
 
   public MainPanel(Workspace work) {
     super(new BorderLayout(0, 8));
     this.work = work;
+    displayedRules = config().rules();
     setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
     raw = work.api.userInterface().createHttpResponseEditor();
+    installRawSignals(raw.uiComponent());
     sourceEditor = new CodeEditor(work.api.userInterface().currentEditorFont());
     inline = sourceEditor.textArea();
     table = new RuleTable(model);
+    table.setName("rules.table");
     table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-    table.setAutoCreateRowSorter(false);
+    sorter = new TableRowSorter<>(model);
+    for (int i = 0; i < model.getColumnCount(); i++) sorter.setSortable(i, false);
+    table.setRowSorter(sorter);
     table.setRowHeight(88);
     table.setShowGrid(false);
     table.setIntercellSpacing(new Dimension(0, 0));
@@ -96,7 +142,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     tools.add(rulesToggle);
     tools.add(activityToggle);
     tools.add(focusToggle);
-    JButton options = new JButton("Options ▾");
+    options.setName("rules.options");
     options.addActionListener(
         e -> {
           JPopupMenu menu = new JPopupMenu();
@@ -109,8 +155,8 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     tools.add(options);
     top.add(tools, BorderLayout.EAST);
     add(top, BorderLayout.NORTH);
-    global.addActionListener(e -> replaceRules(config().rules()));
-    debug.addActionListener(e -> replaceRules(config().rules()));
+    global.addActionListener(e -> replaceRules(config().rules(), () -> {}));
+    debug.addActionListener(e -> replaceRules(config().rules(), () -> {}));
 
     sidebar = new JPanel(new BorderLayout(0, 6));
     sidebar.setMinimumSize(new Dimension(240, 0));
@@ -119,8 +165,10 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     ruleCount.setFont(ruleCount.getFont().deriveFont(Font.BOLD));
     listHeader.add(ruleCount, BorderLayout.WEST);
     JPanel listActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 3, 0));
-    button(listActions, "Add", () -> newDraft(defaultRule()));
-    JButton ruleActions = new JButton("Actions ▾");
+    addButton.setName("rules.add");
+    addButton.addActionListener(e -> newDraft(defaultRule()));
+    listActions.add(addButton);
+    ruleActions.setName("rules.actions");
     ruleActions.addActionListener(
         e -> {
           JPopupMenu menu = new JPopupMenu();
@@ -133,15 +181,27 @@ public final class MainPanel extends JPanel implements AutoCloseable {
           menuItem(menu, "Duplicate", this::duplicate);
           menuItem(menu, "Enable / Disable", this::toggle);
           menu.addSeparator();
-          menuItem(menu, "Move up", () -> move(-1));
-          menuItem(menu, "Move down", () -> move(1));
+          JMenuItem up = menuItem(menu, "Move up", () -> move(-1));
+          JMenuItem down = menuItem(menu, "Move down", () -> move(1));
+          up.setEnabled(filter.getText().isBlank());
+          down.setEnabled(filter.getText().isBlank());
           menu.addSeparator();
           menuItem(menu, "Delete…", this::delete);
           menu.show(ruleActions, 0, ruleActions.getHeight());
         });
     listActions.add(ruleActions);
     listHeader.add(listActions, BorderLayout.EAST);
-    sidebar.add(listHeader, BorderLayout.NORTH);
+    JPanel listTop = new JPanel(new BorderLayout(0, 5));
+    listTop.add(listHeader, BorderLayout.NORTH);
+    JPanel filterRow = new JPanel(new BorderLayout(6, 0));
+    filter.setName("rules.filter");
+    filter.setToolTipText("Filter by rule name, host, path or method");
+    JLabel filterLabel = new JLabel("Filter");
+    filterLabel.setLabelFor(filter);
+    filterRow.add(filterLabel, BorderLayout.WEST);
+    filterRow.add(filter, BorderLayout.CENTER);
+    listTop.add(filterRow, BorderLayout.SOUTH);
+    sidebar.add(listTop, BorderLayout.NORTH);
     JScrollPane rulesScroll = new JScrollPane(table);
     rulesScroll.setBorder(BorderFactory.createLineBorder(borderColor()));
     sidebar.add(rulesScroll, BorderLayout.CENTER);
@@ -156,6 +216,8 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     nameRow.add(new JLabel("Rule name"), BorderLayout.WEST);
     nameRow.add(name, BorderLayout.CENTER);
     nameRow.add(enabled, BorderLayout.EAST);
+    name.setName("rule.name");
+    enabled.setName("rule.enabled");
     heading.add(nameRow, BorderLayout.NORTH);
     scope.setMinimumSize(new Dimension(0, 18));
     scope.setBorder(BorderFactory.createEmptyBorder(1, 2, 3, 0));
@@ -232,15 +294,13 @@ public final class MainPanel extends JPanel implements AutoCloseable {
 
     JPanel actions = new JPanel(new BorderLayout(8, 0));
     JPanel saveActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
-    JButton save = new JButton("Save");
-    save.setBackground(new Color(205, 78, 30));
-    save.setForeground(Color.WHITE);
-    save.addActionListener(e -> save());
-    saveActions.add(save);
-    button(
-        saveActions,
-        "Discard",
-        () -> {
+    saveButton.setName("rule.save");
+    saveButton.setBackground(new Color(205, 78, 30));
+    saveButton.setForeground(Color.WHITE);
+    saveButton.addActionListener(e -> save());
+    saveActions.add(saveButton);
+    discardButton.addActionListener(
+        e -> {
           Rule r =
               config().rules().stream()
                   .filter(x -> x.id().equals(editing))
@@ -249,12 +309,20 @@ public final class MainPanel extends JPanel implements AutoCloseable {
           load(r == null ? defaultRule() : r);
           selectId(editing);
         });
-    actions.add(saveActions, BorderLayout.WEST);
+    saveActions.add(discardButton);
+    JPanel feedback = new JPanel(new BorderLayout(0, 2));
+    validationError.setName("rule.error");
+    validationError.setVisible(false);
+    updateErrorColor();
+    feedback.add(validationError, BorderLayout.NORTH);
     status.setName("rule.status");
     status.setMinimumSize(new Dimension(0, 20));
-    actions.add(status, BorderLayout.CENTER);
+    feedback.add(status, BorderLayout.CENTER);
+    actions.add(saveActions, BorderLayout.WEST);
+    actions.add(feedback, BorderLayout.CENTER);
     detail.add(actions, BorderLayout.SOUTH);
     bindSave(detail);
+    bindShortcuts();
 
     masterSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, sidebar, detail);
     masterSplit.setBorder(null);
@@ -307,6 +375,22 @@ public final class MainPanel extends JPanel implements AutoCloseable {
         };
     for (JTextField f : List.of(name, host, method, path, file, contentType))
       f.getDocument().addDocumentListener(listener);
+    filter
+        .getDocument()
+        .addDocumentListener(
+            new DocumentListener() {
+              public void insertUpdate(DocumentEvent e) {
+                updateFilter();
+              }
+
+              public void removeUpdate(DocumentEvent e) {
+                updateFilter();
+              }
+
+              public void changedUpdate(DocumentEvent e) {
+                updateFilter();
+              }
+            });
     sourceEditor.addContentListener(this::changed);
     responseHeaders.getDocument().addDocumentListener(listener);
     for (var box : List.of(protocol, mode, type, execution))
@@ -324,29 +408,19 @@ public final class MainPanel extends JPanel implements AutoCloseable {
         .getSelectionModel()
         .addListSelectionListener(
             e -> {
+              Rule selected = selected();
               if (!e.getValueIsAdjusting()
                   && !loading
-                  && selected() != null
-                  && !selected().id().equals(editing)) {
-                if (confirmDiscard()) load(selected());
+                  && selected != null
+                  && !selected.id().equals(editing)) {
+                if (confirmDiscard()) load(selected);
                 else selectId(editing);
               }
             });
     load(defaultRule());
     updateRuleCount();
     timer =
-        new javax.swing.Timer(
-            1000,
-            e -> {
-              if (model.getRowCount() > 0) model.fireTableRowsUpdated(0, model.getRowCount() - 1);
-              String events = String.join("\n", work.diagnostics.events());
-              if (!events.equals(previousEvents)) {
-                activity.setText(events);
-                activity.setCaretPosition(activity.getDocument().getLength());
-                previousEvents = events;
-                activityToggle.setText("Activity (" + work.diagnostics.events().size() + ")");
-              }
-            });
+        new javax.swing.Timer(1000, e -> refreshDiagnostics());
     timer.start();
     UIManager.addPropertyChangeListener(themeListener);
   }
@@ -404,10 +478,11 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     };
   }
 
-  private static void menuItem(JPopupMenu menu, String title, Runnable action) {
+  private static JMenuItem menuItem(JPopupMenu menu, String title, Runnable action) {
     JMenuItem item = new JMenuItem(title);
     item.addActionListener(e -> action.run());
     menu.add(item);
+    return item;
   }
 
   private void bindSave(JComponent component) {
@@ -427,8 +502,56 @@ public final class MainPanel extends JPanel implements AutoCloseable {
             });
   }
 
+  private void bindShortcuts() {
+    bind(this, WHEN_IN_FOCUSED_WINDOW, "control N", "new-rule", () -> newDraft(defaultRule()));
+    bind(this, WHEN_IN_FOCUSED_WINDOW, "meta N", "new-rule", () -> newDraft(defaultRule()));
+    bind(table, WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, "control D", "duplicate-rule", this::duplicate);
+    bind(table, WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, "DELETE", "delete-rule", this::delete);
+  }
+
+  private void bind(
+      JComponent component, int condition, String stroke, String key, Runnable action) {
+    component.getInputMap(condition).put(KeyStroke.getKeyStroke(stroke), key);
+    component
+        .getActionMap()
+        .put(
+            key,
+            new AbstractAction() {
+              public void actionPerformed(java.awt.event.ActionEvent e) {
+                if (!pending) action.run();
+              }
+            });
+  }
+
+  private void updateFilter() {
+    String value = filter.getText().trim().toLowerCase(Locale.ROOT);
+    sorter.setRowFilter(
+        value.isEmpty()
+            ? null
+            : new RowFilter<>() {
+              @Override
+              public boolean include(Entry<? extends RulesTable, ? extends Integer> entry) {
+                Rule rule = displayedRules.get(entry.getIdentifier());
+                return List.of(rule.name(), rule.host(), rule.path(), rule.method()).stream()
+                    .anyMatch(field -> field.toLowerCase(Locale.ROOT).contains(value));
+              }
+            });
+  }
+
+  void refreshDiagnostics() {
+    if (!loading && !dirty && !ignoreRawModified && raw.isModified()) changed();
+    long current = work.diagnostics.version();
+    if (current == diagnosticsVersion) return;
+    diagnosticsVersion = current;
+    if (model.getRowCount() > 0) model.fireTableRowsUpdated(0, model.getRowCount() - 1);
+    List<String> events = work.diagnostics.events();
+    activity.setText(String.join("\n", events));
+    activity.setCaretPosition(activity.getDocument().getLength());
+    activityToggle.setText("Activity (" + events.size() + ")");
+  }
+
   private void updateRuleCount() {
-    ruleCount.setText("Override rules · " + config().rules().size());
+    ruleCount.setText("Override rules · " + displayedRules.size());
   }
 
   private void updateScope() {
@@ -463,6 +586,23 @@ public final class MainPanel extends JPanel implements AutoCloseable {
 
   public void applyEditorTheme() {
     sourceEditor.applyTheme();
+    updateErrorColor();
+  }
+
+  private void updateErrorColor() {
+    Color color = UIManager.getColor("Actions.Red");
+    if (color == null) color = UIManager.getColor("OptionPane.errorDialog.titlePane.foreground");
+    if (color == null) {
+      Color background = UIManager.getColor("Panel.background");
+      boolean dark =
+          background != null
+              && background.getRed() * 299
+                      + background.getGreen() * 587
+                      + background.getBlue() * 114
+                  < 128000;
+      color = dark ? new Color(255, 120, 120) : new Color(180, 32, 32);
+    }
+    validationError.setForeground(color);
   }
 
   private void updateLayout() {
@@ -485,6 +625,8 @@ public final class MainPanel extends JPanel implements AutoCloseable {
 
   /** Burp may apply single-line table defaults after this panel has been constructed. */
   static final class RuleTable extends JTable {
+    private UUID dirtyRule;
+
     RuleTable(javax.swing.table.TableModel model) {
       super(model);
     }
@@ -524,6 +666,16 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       super.setRowMargin(margin);
       super.setRowHeight(Math.max(getRowHeight(), minimumRuleHeight()));
     }
+
+    void setDirtyRule(UUID id) {
+      if (Objects.equals(dirtyRule, id)) return;
+      dirtyRule = id;
+      repaint();
+    }
+
+    boolean isDirty(UUID id) {
+      return Objects.equals(dirtyRule, id);
+    }
   }
 
   static final class RuleCell extends JPanel implements javax.swing.table.TableCellRenderer {
@@ -556,7 +708,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       setBackground(bg);
       title.setForeground(r.enabled() ? fg : secondary);
       for (JLabel l : List.of(target, requestPath, kind)) l.setForeground(secondary);
-      title.setText(r.name());
+      title.setText((table instanceof RuleTable rules && rules.isDirty(r.id()) ? "● " : "") + r.name());
       target.setText(r.method() + "  " + r.host() + ":" + r.port());
       requestPath.setText(r.path());
       kind.setText(
@@ -575,9 +727,55 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private void changed() {
     if (!loading) {
       updateScope();
-      dirty = true;
-      status.setText("Unsaved changes — Save or Discard");
+      editRevision++;
+      setDirty(true);
+      clearValidationError();
+      status.setText(pending ? "Saving…" : "Unsaved changes — Save or Discard");
     }
+  }
+
+  private void setDirty(boolean value) {
+    dirty = value;
+    table.setDirtyRule(value ? editing : null);
+  }
+
+  private void clearValidationError() {
+    validationError.setText("");
+    validationError.setVisible(false);
+  }
+
+  private void validationError(String text) {
+    validationError.setText(text);
+    validationError.setVisible(true);
+  }
+
+  private void installRawSignals(Component component) {
+    rawSignalComponents.add(component);
+    component.addKeyListener(rawKeyListener);
+    component.addMouseListener(rawMouseListener);
+    if (component instanceof Container container)
+      for (Component child : container.getComponents()) installRawSignals(child);
+  }
+
+  private void rawInteraction() {
+    ignoreRawModified = false;
+    if (type.getSelectedItem() == Rule.OverrideType.RAW_HTTP_RESPONSE
+        && validationError.isVisible()) clearValidationError();
+    if (!loading && !dirty) changed();
+  }
+
+  private void setPending(boolean value) {
+    pending = value;
+    saveButton.setEnabled(!value);
+    discardButton.setEnabled(!value);
+    addButton.setEnabled(!value);
+    ruleActions.setEnabled(!value);
+    options.setEnabled(!value);
+    global.setEnabled(!value);
+    debug.setEnabled(!value);
+    filter.setEnabled(!value);
+    table.setEnabled(!value);
+    if (value) status.setText("Saving…");
   }
 
   private boolean confirmDiscard() {
@@ -610,6 +808,11 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   }
 
   public void error(String text) {
+    validationError(text);
+    status.setText("Operation failed");
+  }
+
+  private void fileError(String text) {
     JOptionPane.showMessageDialog(this, text, "ChangeTheWorld", JOptionPane.ERROR_MESSAGE);
   }
 
@@ -633,17 +836,19 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   }
 
   private Rule selected() {
-    int i = table.getSelectedRow();
-    return i < 0 || i >= config().rules().size() ? null : config().rules().get(i);
+    int view = table.getSelectedRow();
+    int i = view < 0 ? -1 : table.convertRowIndexToModel(view);
+    return i < 0 || i >= displayedRules.size() ? null : displayedRules.get(i);
   }
 
   private void selectId(UUID id) {
     loading = true;
     try {
       table.clearSelection();
-      for (int i = 0; i < config().rules().size(); i++)
-        if (config().rules().get(i).id().equals(id)) {
-          table.setRowSelectionInterval(i, i);
+      for (int i = 0; i < displayedRules.size(); i++)
+        if (id != null && displayedRules.get(i).id().equals(id)) {
+          int view = table.convertRowIndexToView(i);
+          if (view >= 0) table.setRowSelectionInterval(view, view);
           break;
         }
     } finally {
@@ -679,9 +884,11 @@ public final class MainPanel extends JPanel implements AutoCloseable {
               r.type() == Rule.OverrideType.RAW_HTTP_RESPONSE
                   ? r.content()
                   : "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"));
+      ignoreRawModified = false;
       ((CardLayout) cards.getLayout()).show(cards, r.type().name());
       updateScope();
-      dirty = false;
+      setDirty(false);
+      clearValidationError();
       status.setText("Save activates this rule. Discard restores saved values.");
     } finally {
       loading = false;
@@ -693,12 +900,13 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   }
 
   public void newDraft(Rule r, String rawSeed) {
+    if (pending) return;
     if (!confirmDiscard()) return;
     selectId(null);
     load(r);
     if (rawSeed != null) raw.setResponse(nativeResponse(rawSeed));
     detailTabs.setSelectedIndex(0);
-    dirty = true;
+    setDirty(true);
     status.setText("New rule — review scope and Save to activate");
     focusTab();
   }
@@ -712,60 +920,126 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     requestFocusInWindow();
   }
 
-  private void replaceRules(List<Rule> rules) {
-    try {
-      var c = new Configuration(2, global.isSelected(), debug.isSelected(), rules);
-      work.update(c);
-      model.fireTableDataChanged();
-      updateRuleCount();
-      selectId(editing);
-    } catch (RuntimeException e) {
-      error("Configuration rejected: " + e.getMessage());
-    }
+  private void applyConfiguration(
+      Supplier<Configuration> build,
+      Consumer<Configuration> success,
+      Consumer<String> failure) {
+    if (pending) return;
+    clearValidationError();
+    setPending(true);
+    work.apply(
+        build,
+        applied -> {
+          setPending(false);
+          displayedRules = applied.rules();
+          model.fireTableDataChanged();
+          updateRuleCount();
+          status.setText("Configuration saved");
+          success.accept(applied);
+        },
+        message -> {
+          setPending(false);
+          status.setText("Changes were not saved");
+          failure.accept(message);
+        });
+  }
+
+  private void replaceRules(List<Rule> rules, Runnable success) {
+    List<Rule> snapshot = List.copyOf(rules);
+    boolean globallyEnabled = global.isSelected(), diagnosticsEnabled = debug.isSelected();
+    applyConfiguration(
+        () -> new Configuration(2, globallyEnabled, diagnosticsEnabled, snapshot),
+        applied -> {
+          selectId(editing);
+          success.run();
+        },
+        message -> {
+          global.setSelected(config().enabled());
+          debug.setSelected(config().debug());
+          validationError("Configuration rejected: " + message);
+          status.setText("Changes were not saved");
+        });
   }
 
   private void save() {
+    if (pending) return;
+    Rule.OverrideType t = (Rule.OverrideType) type.getSelectedItem();
     try {
-      Rule.OverrideType t = (Rule.OverrideType) type.getSelectedItem();
       if (sourceEditor.isLoading()) {
         status.setText("Editor is still loading");
         return;
       }
       String content = t == Rule.OverrideType.RAW_HTTP_RESPONSE ? rawText() : inline.getText();
-      Rule r =
-          new Rule(
-              editing,
-              enabled.isSelected(),
-              name.getText(),
-              (String) protocol.getSelectedItem(),
-              host.getText(),
-              ((Number) port.getValue()).intValue(),
-              method.getText(),
-              path.getText(),
-              query.isSelected(),
-              (Rule.MatchMode) mode.getSelectedItem(),
-              t,
-              content,
-              file.getText(),
-              contentType.getText(),
-              cache.isSelected(),
-              (Rule.ExecutionMode) execution.getSelectedItem(),
-              ((Number) responseStatus.getValue()).intValue(),
-              responseHeaders.getText());
-      r.compile();
-      var rules = new ArrayList<>(config().rules());
-      int index = -1;
-      for (int i = 0; i < rules.size(); i++) if (rules.get(i).id().equals(r.id())) index = i;
-      if (index < 0) rules.add(r);
-      else rules.set(index, r);
-      var c = new Configuration(2, global.isSelected(), debug.isSelected(), rules);
-      work.update(c);
-      model.fireTableDataChanged();
-      updateRuleCount();
-      load(r);
-      selectId(r.id());
+      UUID savedId = editing;
+      long savedRevision = editRevision;
+      boolean ruleEnabled = enabled.isSelected(), matchQuery = query.isSelected();
+      boolean noCache = cache.isSelected(), globallyEnabled = global.isSelected();
+      boolean diagnosticsEnabled = debug.isSelected();
+      String savedName = name.getText(), savedProtocol = (String) protocol.getSelectedItem();
+      String savedHost = host.getText(), savedMethod = method.getText(), savedPath = path.getText();
+      String savedFile = file.getText(), savedContentType = contentType.getText();
+      String savedHeaders = responseHeaders.getText();
+      int savedPort = ((Number) port.getValue()).intValue();
+      int savedStatus = ((Number) responseStatus.getValue()).intValue();
+      Rule.MatchMode savedMode = (Rule.MatchMode) mode.getSelectedItem();
+      Rule.ExecutionMode savedExecution = (Rule.ExecutionMode) execution.getSelectedItem();
+      Configuration base = config();
+      applyConfiguration(
+          () -> {
+            Rule saved =
+                new Rule(
+                    savedId,
+                    ruleEnabled,
+                    savedName,
+                    savedProtocol,
+                    savedHost,
+                    savedPort,
+                    savedMethod,
+                    savedPath,
+                    matchQuery,
+                    savedMode,
+                    t,
+                    content,
+                    savedFile,
+                    savedContentType,
+                    noCache,
+                    savedExecution,
+                    savedStatus,
+                    savedHeaders);
+            List<Rule> rules = new ArrayList<>(base.rules());
+            int index = -1;
+            for (int i = 0; i < rules.size(); i++)
+              if (rules.get(i).id().equals(saved.id())) index = i;
+            if (index < 0) rules.add(saved);
+            else rules.set(index, saved);
+            return new Configuration(2, globallyEnabled, diagnosticsEnabled, rules);
+          },
+          applied -> {
+            boolean unchanged = Objects.equals(editing, savedId) && editRevision == savedRevision;
+            if (unchanged && t == Rule.OverrideType.RAW_HTTP_RESPONSE)
+              try {
+                unchanged = content.equals(rawText());
+              } catch (RuntimeException e) {
+                unchanged = false;
+              }
+            if (unchanged) {
+              if (t == Rule.OverrideType.RAW_HTTP_RESPONSE) ignoreRawModified = true;
+              setDirty(false);
+              clearValidationError();
+              status.setText("Rule saved and activated");
+            } else {
+              setDirty(true);
+              status.setText("Unsaved changes — Save or Discard");
+            }
+            selectId(savedId);
+          },
+          message -> {
+            validationError("Rule not saved: " + message);
+            status.setText("Changes were not saved");
+          });
     } catch (RuntimeException e) {
-      error("Rule not saved: " + e.getMessage());
+      validationError("Rule not saved: " + e.getMessage());
+      status.setText("Changes were not saved");
     }
   }
 
@@ -792,39 +1066,111 @@ public final class MainPanel extends JPanel implements AutoCloseable {
 
   private void delete() {
     Rule r = selected();
-    if (r == null || !confirmDiscard()) return;
+    if (pending || r == null || !confirmDiscard()) return;
     if (JOptionPane.showConfirmDialog(
             this, "Delete selected rule?", "ChangeTheWorld", JOptionPane.OK_CANCEL_OPTION)
         != JOptionPane.OK_OPTION) return;
     var rules = new ArrayList<>(config().rules());
+    int deletedIndex = rules.indexOf(r);
     rules.remove(r);
-    replaceRules(rules);
-    load(defaultRule());
+    AtomicReference<Rule> emptyDraft = new AtomicReference<>();
+    boolean globallyEnabled = global.isSelected(), diagnosticsEnabled = debug.isSelected();
+    applyConfiguration(
+        () -> {
+          if (rules.isEmpty()) emptyDraft.set(defaultRule());
+          return new Configuration(2, globallyEnabled, diagnosticsEnabled, rules);
+        },
+        applied -> {
+          Rule next =
+              applied.rules().isEmpty()
+                  ? emptyDraft.get()
+                  : applied.rules().get(Math.min(deletedIndex, applied.rules().size() - 1));
+          load(next);
+          selectId(applied.rules().isEmpty() ? null : next.id());
+        },
+        message -> {
+          validationError("Rule was not deleted: " + message);
+          status.setText("Changes were not saved");
+        });
   }
 
   private void duplicate() {
     Rule r = selected();
-    if (r != null) newDraft(r.withId(UUID.randomUUID(), r.name() + " (copy)"));
+    if (pending || r == null) return;
+    boolean discard = dirty || raw.isModified();
+    if (discard && !confirmDiscard()) return;
+    if (discard || !Objects.equals(editing, r.id())) load(r);
+    loading = true;
+    try {
+      editing = UUID.randomUUID();
+      name.setText(r.name() + " (copy)");
+    } finally {
+      loading = false;
+    }
+    selectId(null);
+    setDirty(true);
+    status.setText("Duplicated rule — review and Save to activate");
+    focusTab();
   }
 
   private void toggle() {
     Rule r = selected();
-    if (r == null || !confirmDiscard()) return;
-    var rules = new ArrayList<>(config().rules());
-    var updated = r.withEnabled(!r.enabled());
-    rules.set(rules.indexOf(r), updated);
-    replaceRules(rules);
-    load(updated);
+    if (r != null) toggle(r, !r.enabled());
+  }
+
+  private void toggle(Rule rule, boolean value) {
+    if (pending || rule.enabled() == value) return;
+    boolean discard =
+        Objects.equals(editing, rule.id()) && (dirty || raw.isModified());
+    if (discard && !confirmDiscard()) {
+      int row = displayedRules.indexOf(rule);
+      if (row >= 0) model.fireTableCellUpdated(row, 0);
+      return;
+    }
+    Configuration base = config();
+    boolean globallyEnabled = global.isSelected(), diagnosticsEnabled = debug.isSelected();
+    AtomicReference<Rule> updated = new AtomicReference<>();
+    applyConfiguration(
+        () -> {
+          List<Rule> rules = new ArrayList<>(base.rules());
+          int index = -1;
+          for (int i = 0; i < rules.size(); i++)
+            if (rules.get(i).id().equals(rule.id())) index = i;
+          if (index < 0) throw new IllegalArgumentException("Rule no longer exists");
+          Rule changed = rules.get(index).withEnabled(value);
+          updated.set(changed);
+          rules.set(index, changed);
+          return new Configuration(2, globallyEnabled, diagnosticsEnabled, rules);
+        },
+        applied -> {
+          if (Objects.equals(editing, rule.id())) {
+            if (discard) load(updated.get());
+            else {
+              loading = true;
+              try {
+                enabled.setSelected(value);
+              } finally {
+                loading = false;
+              }
+            }
+          }
+          selectId(rule.id());
+          status.setText(value ? "Rule enabled" : "Rule disabled");
+        },
+        message -> {
+          validationError("Rule was not changed: " + message);
+          status.setText("Changes were not saved");
+        });
   }
 
   private void move(int delta) {
     Rule r = selected();
-    if (r == null) return;
+    if (pending || r == null || !filter.getText().isBlank()) return;
     var rules = new ArrayList<>(config().rules());
     int i = rules.indexOf(r), j = i + delta;
     if (j < 0 || j >= rules.size()) return;
     Collections.swap(rules, i, j);
-    replaceRules(rules);
+    replaceRules(rules, () -> selectId(r.id()));
   }
 
   private void browse() {
@@ -850,7 +1196,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   }
 
   private void importJson() {
-    if (!confirmDiscard()) return;
+    if (pending || !confirmDiscard()) return;
     Path p = choose(false);
     if (p == null) return;
     if (JOptionPane.showConfirmDialog(
@@ -859,30 +1205,25 @@ public final class MainPanel extends JPanel implements AutoCloseable {
             "ChangeTheWorld",
             JOptionPane.OK_CANCEL_OPTION)
         != JOptionPane.OK_OPTION) return;
-    work.background(
+    applyConfiguration(
         () -> {
           try {
-            Configuration c =
-                Configuration.fromJson(
-                    new String(
-                        Content.readFile(p, Configuration.MAX_JSON), StandardCharsets.UTF_8));
-            work.onEdt(
-                () -> {
-                  work.update(c);
-                  global.setSelected(c.enabled());
-                  debug.setSelected(c.debug());
-                  model.fireTableDataChanged();
-                  updateRuleCount();
-                  load(defaultRule());
-                });
-          } catch (Exception e) {
-            work.onEdt(
-                () ->
-                    error(
-                        "Import failed: invalid, unreadable or oversized configuration. Existing"
-                            + " rules retained."));
+            return Configuration.fromJson(
+                new String(Content.readFile(p, Configuration.MAX_JSON), StandardCharsets.UTF_8));
+          } catch (java.io.IOException e) {
+            throw new IllegalArgumentException("Configuration file could not be read", e);
           }
-        });
+        },
+        applied -> {
+          global.setSelected(applied.enabled());
+          debug.setSelected(applied.debug());
+          load(defaultRule());
+          selectId(null);
+        },
+        message ->
+            fileError(
+                "Import failed: invalid, unreadable or oversized configuration. Existing rules"
+                    + " retained."));
   }
 
   private void exportJson() {
@@ -895,7 +1236,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
             Files.writeString(p, snapshot.toJson(), StandardCharsets.UTF_8);
             work.diagnostics.message("Configuration exported by user", false);
           } catch (Exception e) {
-            work.onEdt(() -> error("Export failed. Check size and write permissions."));
+            work.onEdt(() -> fileError("Export failed. Check size and write permissions."));
           }
         });
   }
@@ -904,6 +1245,11 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   public void close() {
     timer.stop();
     sourceEditor.close();
+    for (Component component : rawSignalComponents) {
+      component.removeKeyListener(rawKeyListener);
+      component.removeMouseListener(rawMouseListener);
+    }
+    rawSignalComponents.clear();
     UIManager.removePropertyChangeListener(themeListener);
   }
 
@@ -911,7 +1257,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     private final String[] columns = {"On", "Rule / target", "Hits"};
 
     public int getRowCount() {
-      return config().rules().size();
+      return displayedRules.size();
     }
 
     public int getColumnCount() {
@@ -926,8 +1272,20 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       return c == 0 ? Boolean.class : c == 2 ? Long.class : Rule.class;
     }
 
+    @Override
+    public boolean isCellEditable(int row, int column) {
+      return column == 0 && !pending;
+    }
+
+    @Override
+    public void setValueAt(Object value, int row, int column) {
+      if (column != 0 || pending || !(value instanceof Boolean selected)) return;
+      List<Rule> rules = displayedRules;
+      if (row >= 0 && row < rules.size()) toggle(rules.get(row), selected);
+    }
+
     public Object getValueAt(int i, int c) {
-      Rule r = config().rules().get(i);
+      Rule r = displayedRules.get(i);
       return switch (c) {
         case 0 -> r.enabled();
         case 1 -> r;

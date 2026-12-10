@@ -54,4 +54,20 @@ class RuleTableTest {
           assertEquals(88, table.getRowHeight());
         });
   }
+
+  @Test
+  void dirtyRuleGetsUnsavedMarkerWithoutChangingFourLineLayout() throws Exception {
+    SwingUtilities.invokeAndWait(
+        () -> {
+          MainPanel.RuleTable table = table();
+          Rule rule = (Rule) table.getModel().getValueAt(0, 1);
+          table.setDirtyRule(rule.id());
+
+          Container renderer =
+              (Container) table.prepareRenderer(table.getCellRenderer(0, 1), 0, 1);
+          assertEquals("● " + rule.name(), ((JLabel) renderer.getComponent(0)).getText());
+          assertEquals(4, renderer.getComponentCount());
+          UiTest.assertRuleLinesFit(table);
+        });
+  }
 }
