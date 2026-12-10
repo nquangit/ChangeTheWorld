@@ -25,7 +25,7 @@ jobs:
           jar tf target/ChangeTheWorld-*.jar > jar.txt
           grep -qx 'Extension.class' jar.txt
           ! grep -q '^burp/api/montoya/' jar.txt
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: ChangeTheWorld-jar
           path: target/ChangeTheWorld-*.jar
