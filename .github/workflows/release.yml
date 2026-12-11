@@ -19,7 +19,9 @@ jobs:
           cache: maven
       - name: Tag must match pom version
         run: |
-          POM=$(mvn -B -q help:evaluate -Dexpression=project.version -DforceStdout)
+          # Read the pom directly: help:evaluate downloads plugins and can stall on Central rate limits.
+          POM=$(sed -n 's:.*<artifactId>changetheworld</artifactId><version>\([^<]*\)</version>.*:\1:p' pom.xml)
+          [ -n "$POM" ] || { echo "Could not read the project version from pom.xml"; exit 1; }
           [ "v$POM" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME != pom v$POM"; exit 1; }
       - name: Build and test
         run: mvn -B clean verify
