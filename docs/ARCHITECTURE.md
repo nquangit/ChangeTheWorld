@@ -9,7 +9,8 @@
 | `MatchCondition` / `MatchInput` | AND/NOT conditions on query parameters, headers, cookies and the first 64 KiB of the body; short-lived lazy view of the Montoya request used only while matching |
 | `TimedCharSequence` | Deadline-bounded CharSequence that aborts runaway regexes (50 ms in matching, 5 s in editor Replace all) |
 | `RuleEngine` | Atomic ordered configuration snapshots; first enabled match; `explain` for the rule tester; Target-scope predicate and rate-limited regex-timeout diagnostics |
-| `OverrideHttpHandler` | Strict Proxy-only filtering, request-stage ownership, native spoof, once-only upstream replacement and failure policies |
+| `OverrideHttpHandler` | Pipeline owner: Mock (Proxy only) then Router (its tool scope), request-stage ownership, native spoof, once-only upstream replacement, history notes and failure policies |
+| `Router`, `Route`, `RouterPanel` | Route profiles, tool scope, request re-targeting, response header mapping, Router tab and URL tester |
 | `PendingOverrides` | Bounded expiring response-mode decisions keyed by documented general HTTP request/response IDs |
 | `ResponseOverrides` | Stateless native message serialization, upstream body replacement and scoped request cache headers |
 | `Content` | Swing-independent bounded file provider, raw/configured header validation, immediate generation and header normalization |
@@ -21,7 +22,9 @@
 
 ## Request and response paths
 
-Register one `HttpHandler` via `api.http().registerHttpHandler(handler)`. Every request and response callback first checks `toolSource().isFromTool(ToolType.PROXY)`; all other tools return the exact original message via continueWith. Do not register a second Proxy response modifier.
+Register one `HttpHandler` via `api.http().registerHttpHandler(handler)`. The request callback runs Mock only for `ToolType.PROXY` and the Router only for the tools selected in the Router tab (Proxy by default); everything else returns the exact original message via continueWith. Do not register a second response modifier.
+
+Router stage (after Mock, so mock rules still match the URL the client sees): the first enabled route of the active profile that matches gets `withService(host, port, secure)` and an optional path-prefix replacement. If the origin changes, `Host` is set to the target (or kept, per route), because Burp does not rewrite it. Routes can also strip `Authorization` and `Cookie`. Burp resolves DNS before the handler is called, so an unresolvable original host never reaches the router. Hostname overrides and upstream proxy rules apply to the routed target (spike P0). When response rewriting is on, the decision is kept in `PendingOverrides`, and the response maps `Location`/`Content-Location` back to the client origin, removes `Set-Cookie` `Domain`, and removes `Secure` when the client used http. An upstream mock on the same request replaces the body after that. Route errors send the original request unchanged. Proxy history shows the original host, so each decision adds an annotation note.
 
 At request time, evaluate the engine's ordered immutable snapshot once. Each compiled rule checks cheap fields first (enabled, protocol, port, method, host, path), then conditions through a `MatchInput` that lazily reads parameters, headers, cookies or a 64 KiB body prefix from the Montoya request, then the optional Target-scope predicate. Every regex runs on a `TimedCharSequence` with a 50 ms budget; a timeout is a non-match. `PendingOverrides` still stores only the compact `Rule.Request`, never headers or bodies. `explain` evaluates the same snapshot rule by rule for the tester (run on the background worker) and reports the first failing check. No match means immediate pass-through, with no retained state. A first winning upstream-mode rule is not bypassed for a later immediate rule.
 

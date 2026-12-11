@@ -5,7 +5,9 @@ import java.util.function.LongSupplier;
 
 /** Bounded, expiring request-time decisions. No response callback ever re-matches new rules. */
 final class PendingOverrides {
-  record Decision(Rule rule, Rule.Request request, long expires, long weight) {}
+  /** {@code rule} or {@code route} may be null, never both. */
+  record Decision(
+      Rule rule, Rule.Request request, Router.Applied route, long expires, long weight) {}
 
   private final LinkedHashMap<Integer, Decision> entries = new LinkedHashMap<>();
   private final int capacity;
@@ -41,18 +43,24 @@ final class PendingOverrides {
   }
 
   synchronized boolean put(int id, Rule rule, Rule.Request request) {
+    return put(id, rule, request, null);
+  }
+
+  synchronized boolean put(int id, Rule rule, Rule.Request request, Router.Applied route) {
     expire();
     long weight =
         1024L
             + 2L
-                * (rule.content().length()
-                    + rule.responseHeaders().length()
-                    + rule.file().length()
-                    + rule.path().length()
+                * ((rule == null
+                        ? 0
+                        : rule.content().length()
+                            + rule.responseHeaders().length()
+                            + rule.file().length()
+                            + rule.path().length())
                     + request.path().length());
     if (entries.containsKey(id) || entries.size() >= capacity || used + weight > budget)
       return false;
-    entries.put(id, new Decision(rule, request, clock.getAsLong() + ttl, weight));
+    entries.put(id, new Decision(rule, request, route, clock.getAsLong() + ttl, weight));
     used += weight;
     return true;
   }

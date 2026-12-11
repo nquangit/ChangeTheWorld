@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Router tab: route profiles that re-target requests (scheme, host, port, path prefix, Host header, optional auth strip) through Burp's HTTP stack, with Location/Set-Cookie mapped back on responses, a URL tester and a "Route this host to…" menu item.
+- Per-tool router scope (Proxy by default; Repeater, Intruder, Scanner, Extensions and Target optional). Mock rules remain Proxy-only.
+- Mock and route decisions add a note to the item's annotations in Proxy history.
+
 ## 0.3.0 — 2026-12-10
 
 - Advanced matching (configuration schema 3): protocol `any`, port lists/ranges and method lists, wildcard hosts (`*.example.com`), prefix and glob paths (`/static/**/*.js`), plus AND/NOT conditions on query parameters, headers, cookies and the first 64 KiB of the request body, and an optional Burp Target-scope gate. All conditions are still evaluated once, at request time.

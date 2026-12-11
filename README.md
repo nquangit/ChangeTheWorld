@@ -63,6 +63,19 @@ Immediate HEAD returns representation headers/length with no body. Inline/File s
 
 Browser-to-Burp connectivity and HTTPS trust/handshake are still necessary. Montoya documents HTTP request suppression; connection preparation, DNS/TLS behavior, actual HTTP/2 framing and SOCKS/upstream-proxy interaction must still be verified in the installed Burp version. Unmatched resources continue through the network. This extension does not make an entire application work offline unless every required resource is supplied locally.
 
+## Router — send traffic to another environment
+
+The **Router** tab sends matching requests to another scheme, host, port or path prefix through Burp's own HTTP stack, so hostname overrides, upstream proxies and TLS settings still apply. Typical use: a mobile app hard-coded to PROD talks to UAT without being rebuilt.
+
+- **Profiles** are named lists of routes. Pick the active one in the combo box; the switch takes effect for the next request. *New* copies the current routes.
+- **Tools**: Proxy by default. Tick Repeater, Intruder, Scanner and so on to route their requests with the same profile.
+- **Routes**: the first enabled match wins. Matching works like mock rules (host exact, wildcard or regex; path prefix, glob or regex; ports; methods; scope). An empty target field keeps the original value. Switching http↔https maps ports 80↔443.
+- **Host header** follows the target by default. Optional **Strip Authorization and Cookie** keeps one environment's credentials away from another. **Rewrite Location and Set-Cookie back** (on by default) keeps redirects and cookies on the host the client asked for.
+- **Test URL** shows which route wins and where the request goes. In Proxy history, routed items carry a note `CTW route <name> → <target>`, and mocked items carry `CTW mock <name>`.
+- Right-click a request → **ChangeTheWorld → Route this host to…** adds a route for that host.
+
+Notes: the original host must resolve (Burp resolves DNS before extensions see the request; add a hostname override if needed). `text/event-stream` responses are not passed to extensions, so they are routed but not rewritten.
+
 ## Editing workspace
 
 **Response** is the default tab and gives most of the window to the editor. **Match & options** contains host/path/port/method, query and cache settings. Rule name and a scope summary stay visible above the tabs. The rule sidebar can be resized or hidden with **Rules**. Activity is collapsed by default; open it with **Activity**. **Focus editor** hides both side panels and restores your visibility choices when turned off. **Ctrl+S / Cmd+S** saves the rule.

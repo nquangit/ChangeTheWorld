@@ -27,7 +27,8 @@ mvn -Dtest=UiTest -Dctw.uiPreview=true test   # renders target/ui-preview*.png (
 
 Entry point `src/main/java/Extension.java`; everything else in `src/main/java/changetheworld/`.
 
-- **One general `HttpHandler`** (`OverrideHttpHandler`), registered once. Every callback first checks `toolSource().isFromTool(ToolType.PROXY)`; other tools get the original message unchanged. Do not add a second Proxy handler/modifier.
+- **One general `HttpHandler`** (`OverrideHttpHandler`), registered once, running a fixed pipeline: Mock (only `ToolType.PROXY`; immediate wins outright) then Router (only the tools in the router's scope, Proxy by default). Messages without a request-stage decision are returned unchanged. Do not add a second handler/modifier.
+- **Router** (`Router`, `Route`, `RouterPanel`): named profiles of ordered routes (first match wins, matching reuses `Rule`'s compiled matcher), applied with `withService`/`withPath`; Burp does not rewrite `Host`, so the router sets it. Responses get `Location`/`Content-Location`/`Set-Cookie` mapped back. Route failure → original request (fail-open). Stored under project key `changetheworld.router.v1`, separate from the mock config. Both modules add an annotation note (`CTW mock …`, `CTW route … → …`) since Proxy history still shows the original host.
 - **Decision made once, at request time.** `RuleEngine` publishes immutable ordered snapshots of precompiled `Rule.Compiled`; first enabled match wins, later rules are never tried. In-flight responses are never re-matched against edited rules.
 - **Two execution modes:**
   - *Immediate* — build a complete native `HttpResponse` (`Content` normalizes headers/length/encoding) and return `RequestToBeSentAction.spoof(...)`. No upstream request. Any failure → generic local no-store 502 (or drop); **never fall back to upstream**.
@@ -39,7 +40,7 @@ Entry point `src/main/java/Extension.java`; everything else in `src/main/java/ch
 
 ## Hard constraints
 
-Preserve Proxy-only scope, immutable request-stage decisions, bounded I/O, upstream fail-open and immediate local-error/no-upstream-fallback behavior. No listeners, local redirects/mock servers, extra outbound requests, global preferences for project data, arbitrary scripts or legacy Burp APIs. Unload must close the handler, clear pending decisions and stop the worker/timers/listeners.
+Preserve Proxy-only scope for Mock (the router is opt-in per tool, default Proxy only), immutable request-stage decisions, bounded I/O, upstream fail-open and immediate local-error/no-upstream-fallback behavior. No listeners, local redirects/mock servers, extra outbound requests, global preferences for project data, arbitrary scripts or legacy Burp APIs. Unload must close the handler, clear pending decisions and stop the worker/timers/listeners.
 
 Verify Montoya signatures against the actual 2026.7 artifact (e.g. `javap` on the jar) and the official Javadoc linked in docs/ARCHITECTURE.md; docs/resources.md and docs/bapp-store-requirements.md give extra context.
 
