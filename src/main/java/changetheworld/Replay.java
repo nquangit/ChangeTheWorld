@@ -1,6 +1,6 @@
 package changetheworld;
 
-import java.util.Objects;
+import java.util.*;
 
 /** Shared data model of the offline (record/replay) module. */
 public final class Replay {
@@ -85,6 +85,42 @@ public final class Replay {
       requestBody = requestBody == null ? new byte[0] : requestBody;
       Objects.requireNonNull(rawResponse, "rawResponse");
     }
+  }
+
+  /**
+   * A frozen copy of a collection's exchanges (blobs are shared, not copied).
+   *
+   * @param auto true for snapshots CTW takes before destructive operations (newest 10 are kept)
+   */
+  public record Snapshot(
+      String id, String collection, String name, long createdAt, boolean auto, int count) {}
+
+  /** One difference between two exchange sets; {@code left} null = added, {@code right} null = removed. */
+  public record Change(String key, Exchange left, Exchange right) {
+    public String kind() {
+      return left == null ? "added" : right == null ? "removed" : "changed";
+    }
+  }
+
+  /** Identity of a recording: method, URL and request body. */
+  public static String key(Exchange e) {
+    return e.method().toUpperCase(Locale.ROOT) + " " + e.url() + " " + e.requestBodyHash();
+  }
+
+  /** Recordings that were added, removed or whose response bytes differ, ordered by key. */
+  public static List<Change> diff(List<Exchange> left, List<Exchange> right) {
+    Map<String, Exchange> a = new TreeMap<>(), b = new TreeMap<>();
+    left.forEach(e -> a.put(key(e), e));
+    right.forEach(e -> b.put(key(e), e));
+    Set<String> keys = new TreeSet<>(a.keySet());
+    keys.addAll(b.keySet());
+    List<Change> result = new ArrayList<>();
+    for (String k : keys) {
+      Exchange l = a.get(k), r = b.get(k);
+      if (l == null || r == null || !l.responseHash().equals(r.responseHash()))
+        result.add(new Change(k, l, r));
+    }
+    return result;
   }
 
   /** Thrown by the store when adding would exceed the project storage quota. */
