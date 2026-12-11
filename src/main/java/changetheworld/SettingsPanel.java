@@ -55,7 +55,7 @@ final class SettingsPanel extends JPanel {
     card.setAlignmentX(LEFT_ALIGNMENT);
     card.setBorder(BorderFactory.createCompoundBorder(
         BorderFactory.createTitledBorder(title), BorderFactory.createEmptyBorder(4, 8, 8, 8)));
-    JLabel hint = new JLabel("<html>" + text + "</html>");
+    JLabel hint = new JLabel("<html><body style='width:520px'>" + text + "</body></html>");
     hint.setForeground(UIManager.getColor("Label.disabledForeground"));
     card.add(hint, BorderLayout.NORTH);
     JPanel row = new JPanel(new changetheworld.ui.WrapLayout(FlowLayout.LEFT, 6, 2));

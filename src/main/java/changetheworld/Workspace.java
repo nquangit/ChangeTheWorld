@@ -173,7 +173,7 @@ public final class Workspace implements AutoCloseable {
   }
 
   /** Tabs with the workspace chip drawn at the right end of the tab row (no extra row). */
-  private static javax.swing.JComponent tabRow(javax.swing.JTabbedPane tabs, javax.swing.JComponent chip) {
+  static javax.swing.JComponent tabRow(javax.swing.JTabbedPane tabs, javax.swing.JComponent chip) {
     var root = new javax.swing.JLayeredPane() {
       @Override public void doLayout() {
         tabs.setBounds(0, 0, getWidth(), getHeight());

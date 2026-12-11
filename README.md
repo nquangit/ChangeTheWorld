@@ -63,12 +63,20 @@ Immediate HEAD returns representation headers/length with no body. Inline/File s
 
 Browser-to-Burp connectivity and HTTPS trust/handshake are still necessary. Montoya documents HTTP request suppression; connection preparation, DNS/TLS behavior, actual HTTP/2 framing and SOCKS/upstream-proxy interaction must still be verified in the installed Burp version. Unmatched resources continue through the network. This extension does not make an entire application work offline unless every required resource is supplied locally.
 
+## Layout
+
+The ChangeTheWorld tab has four sub-tabs: **Mock**, **Router**, **Offline** and **Settings**. On the right of the tab row, three pills show the live state (`Mock on · Route uat · Offline Hybrid · shop`), next to the **Workspace ▾** chip. Each toolbar keeps only its main actions. Everything that acts on a row (edit, duplicate, enable, move, copy, delete, edit in IDE…) is in the row's **right-click menu**, with shortcuts: Enter edits, Delete removes, Ctrl+C copies, Alt+↑/↓ reorders. Confirmations appear briefly as small toasts near the pointer.
+
 ## Router — send traffic to another environment
 
 The **Router** tab sends matching requests to another scheme, host, port or path prefix through Burp's own HTTP stack, so hostname overrides, upstream proxies and TLS settings still apply. Typical use: a mobile app hard-coded to PROD talks to UAT without being rebuilt.
 
 - **Profiles** are named lists of routes. Pick the active one in the combo box; the switch takes effect for the next request. *New* copies the current routes.
-- **Tools**: Proxy by default. Tick Repeater, Intruder, Scanner and so on to route their requests with the same profile.
+- **Profile ▾** switches, creates, duplicates, renames or deletes profiles. **Tools ▾** is Proxy by default; tick Repeater, Intruder, Scanner and so on to route their requests with the same profile.
+- The route form has three parts:
+  - **Match**: host and path.
+  - **Send to**: one **Target** field such as `https://api.uat.example:8443`. Any part you leave out keeps the original, so `https://` only switches the scheme, while `uat.example` only changes the host. An optional path-prefix rewrite also lives here.
+  - **Advanced** (collapsed): protocol, ports, methods, scope, Host header, auth stripping, response rewriting.
 - **Routes**: the first enabled match wins. Matching works like mock rules (host exact, wildcard or regex; path prefix, glob or regex; ports; methods; scope). An empty target field keeps the original value. Switching http↔https maps ports 80↔443.
 - **Host header** follows the target by default. Optional **Strip Authorization and Cookie** keeps one environment's credentials away from another. **Rewrite Location and Set-Cookie back** (on by default) keeps redirects and cookies on the host the client asked for.
 - **Test URL** shows which route wins and where the request goes. In Proxy history, routed items carry a note `CTW route <name> → <target>`, and mocked items carry `CTW mock <name>`.
@@ -102,17 +110,15 @@ Storage is capped at 512 MiB per project; when full, new recordings are refused 
 
 ## Workspaces — switch environment and scenario in one step
 
-The bar at the top of the ChangeTheWorld tab saves the current combination of settings as a named **workspace**:
+The **Workspace ▾** chip at the right of the tab row saves the current combination of settings as a named **workspace**:
 - mock on or off;
 - the active router profile and its tools;
 - the offline mode, collection and tools.
 
 Pick a workspace in the bar, or in Burp's top menu **ChangeTheWorld**, to switch every module at once. The next request uses the new settings; requests already in flight keep their decision. The right side of the bar always shows the live state, for example `Mock on · Route uat (Proxy, Repeater) · Offline Hybrid: shop`.
 
-- **Save as…** saves the current settings under a name.
-- **Update** overwrites the selected workspace with the current settings.
-- **Delete** removes only the combination; rules, routes and recordings stay.
-- **Export library…** / **Import library…** move mock rules, router profiles and workspaces between projects as one JSON file. Recordings travel separately as `.ctw.zip` bundles from the Offline tab. Import checks every part before replacing anything, and keeps existing recordings.
+- **Save current as…**, **Update** and **Delete** are in the chip's menu. Delete removes only the combination; rules, routes and recordings stay.
+- **Settings → Export library… / Import library…** move mock rules, router profiles and workspaces between projects as one JSON file. Recordings travel separately as `.ctw.zip` bundles from the Offline tab. Import checks every part before replacing anything, and keeps existing recordings.
 
 Everything is stored in the Burp project; nothing goes to global preferences.
 

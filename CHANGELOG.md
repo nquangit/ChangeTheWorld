@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Cleaner UI following Corestra's conventions:
+  - Row actions moved to right-click menus with shortcuts.
+  - Toolbars keep only primary actions.
+  - Router uses Profile ▾ / Tools ▾ menus and a single `scheme://host:port` target field with Advanced options collapsed.
+  - Offline uses a mode switch, Collection ▾ / Import ▾ menus, an Options dialog and one Go offline ⇄ Back online button.
+  - The workspace bar became a status chip in the tab row.
+  - A new Settings tab holds library and mock JSON import/export, storage, diagnostics and offline DNS.
+  - Feedback appears as toasts.
+
 ## 0.4.0 — 2026-12-11
 
 - Router tab: route profiles that re-target requests (scheme, host, port, path prefix, Host header, optional auth strip) through Burp's HTTP stack, with Location/Set-Cookie mapped back on responses, a URL tester and a "Route this host to…" menu item.
