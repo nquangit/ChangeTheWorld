@@ -64,7 +64,7 @@ public final class Workspace implements AutoCloseable {
       } catch (RuntimeException e) {
         diagnostics.message("Offline collections could not be loaded; replay disabled.", true);
       }
-    replayer = new Replayer(replayStore, this::background);
+    replayer = new Replayer(replayStore, this::background, inScope);
   }
 
   public ProjectStore store() {

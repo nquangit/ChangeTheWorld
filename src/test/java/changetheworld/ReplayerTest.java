@@ -137,4 +137,22 @@ class ReplayerTest {
     assertEquals(Replay.Mode.OFF, Replayer.Config.empty().mode());
     assertThrows(IllegalArgumentException.class, () -> Replayer.Config.fromJson("{\"schemaVersion\":9}"));
   }
+
+  @Test
+  void recordModeFetchesKnownAndInScopeHostsAndCoverageCountsHits() {
+    add("GET", "/", null, "HTTP/1.1 200 OK\r\n\r\nhome");
+    Replayer scoped = new Replayer(store, queued::add, url -> url.startsWith("https://api.test"));
+    scoped.update(Replayer.Config.empty().with(Replay.Mode.RECORD, "shop", null, true, null));
+    assertEquals(new Replayer.Fetch(true), scoped.decide(get("/"), ToolType.PROXY, () -> new byte[0]));
+    assertEquals(new Replayer.Fetch(true), scoped.decide(
+        new Rule.Request("https", "api.test", 443, "GET", "/v1"), ToolType.PROXY, () -> new byte[0]));
+    assertNull(scoped.decide(
+        new Rule.Request("https", "cdn.test", 443, "GET", "/x"), ToolType.PROXY, () -> new byte[0]));
+
+    use(Replay.Mode.STRICT);
+    var hit = (Replayer.Hit) replayer.decide(get("/"), ToolType.PROXY, () -> new byte[0]);
+    replayer.decide(get("/"), ToolType.PROXY, () -> new byte[0]);
+    assertEquals(2, replayer.served(hit.exchange().id()));
+    assertEquals(0, replayer.served("other"));
+  }
 }

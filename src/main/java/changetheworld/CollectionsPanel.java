@@ -26,6 +26,10 @@ final class CollectionsPanel extends JPanel {
   private final JLabel usage = new JLabel(" "), status = new JLabel(" ");
   private final javax.swing.Timer refresh;
   private long seen = -1;
+  private final ReplayEdits edits =
+      new ReplayEdits(java.nio.file.Path.of(System.getProperty("user.home"), "ChangeTheWorld", "edits"));
+  private final java.util.concurrent.atomic.AtomicBoolean applying =
+      new java.util.concurrent.atomic.AtomicBoolean();
   private boolean loading;
 
   CollectionsPanel(Workspace work) {
@@ -84,7 +88,16 @@ final class CollectionsPanel extends JPanel {
     tools.add(button("Import from Proxy history…", this::importHistory));
     tools.add(button("Import HAR…", this::importHar));
     tools.add(button("Delete selected", this::deleteSelected));
-    exchanges.add(tools, BorderLayout.NORTH);
+    JPanel more = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+    more.add(button("Edit in IDE", this::editSelected));
+    more.add(button("Snapshots…", this::showSnapshots));
+    more.add(button("Compare with collection…", this::compareCollections));
+    more.add(button("Export…", this::exportBundle));
+    more.add(button("Import bundle…", this::importBundle));
+    JPanel bars = new JPanel(new GridLayout(2, 1, 0, 2));
+    bars.add(tools);
+    bars.add(more);
+    exchanges.add(bars, BorderLayout.NORTH);
     exchanges.add(new JScrollPane(table), BorderLayout.CENTER);
 
     JPanel miss = new JPanel(new BorderLayout(4, 4));
@@ -103,7 +116,11 @@ final class CollectionsPanel extends JPanel {
     bottom.add(usage, BorderLayout.EAST);
     add(bottom, BorderLayout.SOUTH);
 
-    refresh = new javax.swing.Timer(1000, e -> poll());
+    refresh = new javax.swing.Timer(1000, e -> {
+      poll();
+      if (!edits.isEmpty() && applying.compareAndSet(false, true))
+        work.background(this::applyEdits);
+    });
     refresh.start();
     loadSettings();
     poll();
@@ -178,7 +195,8 @@ final class CollectionsPanel extends JPanel {
     for (Replayer.Missing m : replayer.missing())
       missing.addElement(m.method() + " " + m.url() + (m.count() > 1 ? "  ×" + m.count() : ""));
     if (store != null)
-      usage.setText(String.format("%d exchanges · %.1f of %d MiB used", model.rows.size(),
+      usage.setText(String.format("%d exchanges · %d served this session · %.1f of %d MiB used",
+          model.rows.size(), model.rows.stream().filter(e -> replayer.served(e.id()) > 0).count(),
           store.usedBytes() / 1048576.0, store.quota() / 1048576));
   }
 
@@ -240,7 +258,7 @@ final class CollectionsPanel extends JPanel {
     String name = (String) collection.getSelectedItem();
     if (store == null || name == null) return;
     if (JOptionPane.showConfirmDialog(this, "Delete collection " + name + " and its "
-            + store.count(name) + " recordings? This cannot be undone.", "Delete collection",
+            + store.count(name) + " recordings and snapshots? This cannot be undone.", "Delete collection",
             JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
     work.background(() -> {
       try {
@@ -261,6 +279,7 @@ final class CollectionsPanel extends JPanel {
     for (int row : rows) ids.add(model.rows.get(table.convertRowIndexToModel(row)).id());
     String name = replayer.config().collection();
     work.background(() -> {
+      autoSnapshot(store, name, "Before delete");
       store.remove(name, ids);
       changed(ids.size() + " recordings deleted");
     });
@@ -275,6 +294,7 @@ final class CollectionsPanel extends JPanel {
       int added = 0, skipped = 0;
       String error = null;
       if (!store.collections().contains(name)) store.create(name);
+      autoSnapshot(store, name, "Before import");
       for (HttpRequestResponse item : items) {
         try {
           Replay.Draft draft = ReplayImport.fromTraffic(item, source);
@@ -340,6 +360,7 @@ final class CollectionsPanel extends JPanel {
         return;
       }
       if (!store.collections().contains(name)) store.create(name);
+      autoSnapshot(store, name, "Before HAR import");
       int added = 0;
       String error = null;
       for (Replay.Draft draft : drafts)
@@ -400,6 +421,257 @@ final class CollectionsPanel extends JPanel {
     });
   }
 
+  /** Undo point before an operation that replaces or deletes recordings (newest 10 kept). */
+  private void autoSnapshot(ReplayStore store, String name, String label) {
+    try {
+      if (store.collections().contains(name) && store.count(name) > 0)
+        store.snapshot(name, label, true);
+    } catch (RuntimeException e) {
+      work.diagnostics.message("Automatic snapshot failed (" + e.getClass().getSimpleName() + ")", true);
+    }
+  }
+
+  private List<Replay.Exchange> selectedExchanges() {
+    List<Replay.Exchange> list = new ArrayList<>();
+    for (int row : table.getSelectedRows()) list.add(model.rows.get(table.convertRowIndexToModel(row)));
+    return list;
+  }
+
+  /** Exports the decoded body; every save in the editor updates the recording. */
+  private void editSelected() {
+    ReplayStore store = store();
+    List<Replay.Exchange> chosen = selectedExchanges();
+    if (store == null || chosen.size() != 1) {
+      status.setText("Select one recording to edit");
+      return;
+    }
+    Replay.Exchange e = chosen.getFirst();
+    String name = replayer.config().collection();
+    work.background(() -> {
+      try {
+        byte[] raw = store.response(e.responseHash());
+        if (raw == null) throw new java.io.IOException("recording data missing");
+        java.nio.file.Path file = edits.open(name, e, raw);
+        boolean opened = false;
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN))
+          try {
+            Desktop.getDesktop().open(file.toFile());
+            opened = true;
+          } catch (java.io.IOException | RuntimeException ignored) {
+            // No associated application: the path is shown instead.
+          }
+        String where = file.toString();
+        boolean shown = opened;
+        work.onEdt(() -> status.setText((shown ? "Opened " : "Edit ") + where
+            + " — every save updates the recording"));
+      } catch (java.io.IOException | RuntimeException ex) {
+        work.onEdt(() -> status.setText("Cannot edit: " + ex.getMessage()));
+      }
+    });
+  }
+
+  private void applyEdits() {
+    try {
+      ReplayStore store = replayer.store();
+      List<ReplayEdits.Change> changes = edits.poll();
+      if (store == null || changes.isEmpty()) return;
+      int applied = 0;
+      for (ReplayEdits.Change c : changes)
+        try {
+          edits.moved(c.file(), store.replaceResponse(c.collection(), c.exchangeId(), c.raw()).id());
+          applied++;
+        } catch (RuntimeException e) {
+          work.diagnostics.message("Edit of " + c.file().getFileName() + " not applied: "
+              + e.getMessage(), true);
+        }
+      if (applied > 0) changed("Applied " + applied + " edited file(s) to the recording");
+    } finally {
+      applying.set(false);
+    }
+  }
+
+  private void showSnapshots() {
+    ReplayStore store = store();
+    String name = replayer.config().collection();
+    if (store == null) return;
+    if (!store.collections().contains(name)) {
+      status.setText("Collection " + name + " is empty");
+      return;
+    }
+    DefaultListModel<Replay.Snapshot> list = new DefaultListModel<>();
+    JList<Replay.Snapshot> view = new JList<>(list);
+    SimpleDateFormat time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+    view.setCellRenderer((l, snap, i, selected, focus) -> {
+      JLabel label = new JLabel(time.format(new Date(snap.createdAt())) + "   " + snap.name()
+          + (snap.auto() ? "  (auto)" : "") + "   " + snap.count() + " recordings");
+      label.setOpaque(true);
+      label.setBackground(selected ? l.getSelectionBackground() : l.getBackground());
+      label.setForeground(selected ? l.getSelectionForeground() : l.getForeground());
+      return label;
+    });
+    Runnable reload = () -> work.background(() -> {
+      List<Replay.Snapshot> snaps = store.snapshots(name);
+      work.onEdt(() -> {
+        list.clear();
+        snaps.forEach(list::addElement);
+      });
+    });
+    JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(this), "Snapshots of " + name);
+    JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+    buttons.add(button("Take snapshot", () -> {
+      String label = ask("Snapshot name", "v" + (list.size() + 1));
+      if (label != null) work.background(() -> {
+        try {
+          store.snapshot(name, label, false);
+        } catch (RuntimeException e) {
+          work.onEdt(() -> status.setText("Snapshot failed: " + e.getMessage()));
+        }
+        reload.run();
+      });
+    }));
+    buttons.add(button("Restore", () -> {
+      Replay.Snapshot snap = view.getSelectedValue();
+      if (snap == null) return;
+      if (JOptionPane.showConfirmDialog(dialog, "Restore " + name + " to \"" + snap.name()
+              + "\"? The current state is kept as an automatic snapshot.", "Restore",
+              JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+      work.background(() -> {
+        try {
+          store.restore(name, snap.id());
+          changed("Restored " + name + " to " + snap.name());
+        } catch (RuntimeException e) {
+          work.onEdt(() -> status.setText("Restore failed: " + e.getMessage()));
+        }
+        reload.run();
+      });
+    }));
+    buttons.add(button("Compare with current", () -> {
+      Replay.Snapshot snap = view.getSelectedValue();
+      if (snap == null) return;
+      work.background(() -> {
+        var left = store.snapshotExchanges(snap.id());
+        var right = store.exchanges(name);
+        work.onEdt(() -> showDiff(snap.name(), name + " (current)", Replay.diff(left, right)));
+      });
+    }));
+    buttons.add(button("Delete", () -> {
+      Replay.Snapshot snap = view.getSelectedValue();
+      if (snap != null) work.background(() -> {
+        store.deleteSnapshot(snap.id());
+        reload.run();
+      });
+    }));
+    dialog.add(new JScrollPane(view), BorderLayout.CENTER);
+    dialog.add(buttons, BorderLayout.SOUTH);
+    dialog.setSize(620, 360);
+    dialog.setLocationRelativeTo(this);
+    reload.run();
+    dialog.setVisible(true);
+  }
+
+  private void compareCollections() {
+    ReplayStore store = store();
+    if (store == null) return;
+    String current = replayer.config().collection();
+    Object[] others = store.collections().stream().filter(n -> !n.equals(current)).toArray();
+    if (others.length == 0) {
+      status.setText("Create or import a second collection to compare");
+      return;
+    }
+    Object other = JOptionPane.showInputDialog(this, "Compare " + current + " with", "Compare",
+        JOptionPane.PLAIN_MESSAGE, null, others, others[0]);
+    if (other == null) return;
+    work.background(() -> {
+      var left = store.exchanges((String) other);
+      var right = store.exchanges(current);
+      work.onEdt(() -> showDiff((String) other, current, Replay.diff(left, right)));
+    });
+  }
+
+  /** Differences table; double-click a changed row to open both responses in Burp Comparer. */
+  private void showDiff(String leftName, String rightName, List<Replay.Change> changes) {
+    String[] columns = {"Change", "Method", "URL", leftName, rightName};
+    Object[][] rows = new Object[changes.size()][];
+    for (int i = 0; i < rows.length; i++) {
+      Replay.Change c = changes.get(i);
+      Replay.Exchange any = c.left() != null ? c.left() : c.right();
+      rows[i] = new Object[] {c.kind(), any.method(), any.url(),
+          c.left() == null ? "" : c.left().status() + " · " + c.left().size() + " B",
+          c.right() == null ? "" : c.right().status() + " · " + c.right().size() + " B"};
+    }
+    JTable diff = new JTable(rows, columns) {
+      @Override public boolean isCellEditable(int r, int c) { return false; }
+    };
+    diff.setAutoCreateRowSorter(true);
+    diff.addMouseListener(new java.awt.event.MouseAdapter() {
+      @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+        int row = diff.getSelectedRow();
+        if (e.getClickCount() != 2 || row < 0) return;
+        Replay.Change c = changes.get(diff.convertRowIndexToModel(row));
+        ReplayStore store = replayer.store();
+        if (c.left() == null || c.right() == null || store == null) return;
+        work.background(() -> {
+          byte[] a = store.response(c.left().responseHash()), b = store.response(c.right().responseHash());
+          if (a != null && b != null)
+            work.api.comparer().sendToComparer(
+                burp.api.montoya.core.ByteArray.byteArray(Replayer.normalize(a)),
+                burp.api.montoya.core.ByteArray.byteArray(Replayer.normalize(b)));
+          work.onEdt(() -> status.setText("Sent both responses to Comparer"));
+        });
+      }
+    });
+    JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(this),
+        "Compare " + leftName + " → " + rightName + ": " + changes.size() + " differences");
+    dialog.add(new JLabel(" Double-click a changed row to open both responses in Burp Comparer"),
+        BorderLayout.NORTH);
+    dialog.add(new JScrollPane(diff), BorderLayout.CENTER);
+    dialog.setSize(900, 480);
+    dialog.setLocationRelativeTo(this);
+    dialog.setVisible(true);
+  }
+
+  private void exportBundle() {
+    ReplayStore store = store();
+    if (store == null) return;
+    String name = replayer.config().collection();
+    List<Replay.Exchange> chosen = selectedExchanges();
+    JCheckBox redact = new JCheckBox("Remove Set-Cookie headers (recommended for sharing)", true);
+    JFileChooser chooser = new JFileChooser();
+    chooser.setSelectedFile(new java.io.File(name.replaceAll("[^A-Za-z0-9._-]", "_") + ".ctw.zip"));
+    chooser.setAccessory(redact);
+    if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+    java.nio.file.Path file = chooser.getSelectedFile().toPath();
+    boolean strip = redact.isSelected();
+    work.background(() -> {
+      try {
+        List<Replay.Exchange> list = chosen.isEmpty() ? store.exchanges(name) : chosen;
+        int n = ReplayBundle.export(store, list, file, strip);
+        work.onEdt(() -> status.setText("Exported " + n + " recordings to " + file));
+      } catch (Exception e) {
+        work.onEdt(() -> status.setText("Export failed: " + e.getMessage()));
+      }
+    });
+  }
+
+  private void importBundle() {
+    ReplayStore store = store();
+    if (store == null) return;
+    JFileChooser chooser = new JFileChooser();
+    chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("CTW bundles", "zip"));
+    if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+    java.nio.file.Path file = chooser.getSelectedFile().toPath();
+    String name = replayer.config().collection();
+    work.background(() -> {
+      try {
+        autoSnapshot(store, name, "Before bundle import");
+        int n = ReplayBundle.importInto(store, name, file);
+        changed("Imported " + n + " recordings into " + name);
+      } catch (Exception e) {
+        work.onEdt(() -> status.setText("Import failed: " + e.getMessage()));
+      }
+    });
+  }
+
   private void copyMissing() {
     StringBuilder text = new StringBuilder();
     for (Replayer.Missing m : replayer.missing()) text.append(m.url()).append('\n');
@@ -408,16 +680,17 @@ final class CollectionsPanel extends JPanel {
     status.setText("Copied " + replayer.missing().size() + " URLs");
   }
 
-  private static final class ExchangeModel extends AbstractTableModel {
+  private final class ExchangeModel extends AbstractTableModel {
     List<Replay.Exchange> rows = List.of();
-    private final String[] columns = {"Method", "Host", "Path", "Status", "Type", "Size", "Source", "Recorded"};
+    private final String[] columns =
+        {"Method", "Host", "Path", "Status", "Type", "Size", "Source", "Recorded", "Served"};
     private final SimpleDateFormat time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
 
     @Override public int getRowCount() { return rows.size(); }
     @Override public int getColumnCount() { return columns.length; }
     @Override public String getColumnName(int c) { return columns[c]; }
     @Override public Class<?> getColumnClass(int c) {
-      return c == 3 ? Integer.class : c == 5 ? Long.class : String.class;
+      return c == 3 ? Integer.class : c == 5 || c == 8 ? Long.class : String.class;
     }
 
     @Override
@@ -431,7 +704,8 @@ final class CollectionsPanel extends JPanel {
         case 4 -> e.contentType();
         case 5 -> e.size();
         case 6 -> e.source();
-        default -> time.format(new Date(e.recordedAt()));
+        case 7 -> time.format(new Date(e.recordedAt()));
+        default -> replayer.served(e.id());
       };
     }
   }

@@ -171,6 +171,97 @@ class ReplayStoreTest {
   }
 
   @Test
+  void snapshotRestoreAndReload() {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    store.create("c");
+    Replay.Exchange a = store.add("c", draft("/a", OK));
+    Replay.Snapshot snap = store.snapshot("c", "  v1 ", false);
+    assertEquals(new Replay.Snapshot(snap.id(), "c", "v1", snap.createdAt(), false, 1), snap);
+    assertEquals(List.of("c"), store.collections()); // snapshots are hidden
+    assertThrows(IllegalArgumentException.class, () -> store.snapshot("c", " ", false));
+
+    Replay.Exchange b = store.add("c", draft("/a", OK.replace("{}", "[]"))); // replaces a
+    store.add("c", draft("/z", "HTTP/1.1 404 X\r\n\r\n"));
+    assertNotNull(store.response(a.responseHash())); // still held by the snapshot
+    store.restore("c", snap.id());
+    assertEquals(List.of(a), store.exchanges("c"));
+    List<Replay.Snapshot> snaps = store.snapshots("c");
+    assertEquals(List.of("Before restore", "v1"), snaps.stream().map(Replay.Snapshot::name).toList());
+    assertTrue(snaps.get(0).auto());
+    assertEquals(2, snaps.get(0).count());
+    assertTrue(store.snapshotExchanges(snaps.get(0).id()).contains(b));
+
+    store.rename("c", "d");
+    ReplayStore reloaded = new ReplayStore(root, 1 << 20);
+    assertEquals(List.of("d"), reloaded.collections());
+    assertEquals(store.snapshots("d"), reloaded.snapshots("d"));
+    assertEquals("d", reloaded.snapshots("d").get(0).collection());
+    assertEquals(store.usedBytes(), reloaded.usedBytes());
+    assertEquals(List.of(a), reloaded.snapshotExchanges(snap.id()));
+
+    store.create("other");
+    assertThrows(IllegalArgumentException.class, () -> store.restore("other", snap.id()));
+    store.deleteSnapshot(snaps.get(0).id()); // only holder of b and the 404
+    assertNull(store.response(b.responseHash()));
+    store.delete("d");
+    assertEquals(0, store.usedBytes());
+    assertEquals(List.of(), store.snapshotExchanges(snap.id()));
+    PersistedObject data = root.getChildObject(ReplayStore.KEY);
+    assertTrue(data.childObjectKeys().stream().noneMatch(k -> k.startsWith("s.")));
+  }
+
+  @Test
+  void autoSnapshotsArePrunedToTen() {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    store.create("c");
+    store.snapshot("c", "manual", false);
+    for (int i = 0; i < 11; i++) {
+      store.add("c", draft("/a", OK.replace("{}", "{\"i\":" + i + "}")));
+      store.snapshot("c", "auto " + i, true);
+    }
+    List<Replay.Snapshot> snaps = store.snapshots("c");
+    assertEquals(11, snaps.size());
+    assertEquals("auto 10", snaps.get(0).name());
+    assertEquals("auto 1", snaps.get(9).name());
+    assertEquals("manual", snaps.get(10).name());
+    // blob of "auto 0" (i=0) was only referenced by the pruned snapshot
+    assertNull(store.response(ReplayBundleTest.sha(OK.replace("{}", "{\"i\":0}"))));
+    assertEquals(11, new ReplayStore(root, 1 << 20).snapshots("c").size());
+  }
+
+  @Test
+  void replaceResponseAndPut() {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    store.create("c");
+    Replay.Exchange a = store.add("c", draft("/a", OK));
+    byte[] edited = "HTTP/1.1 418 Teapot\r\nContent-Type: text/plain\r\n\r\nhi".getBytes();
+    Replay.Exchange e = store.replaceResponse("c", a.id(), edited);
+    assertEquals(List.of(e), store.exchanges("c"));
+    assertEquals(Replay.key(a), Replay.key(e));
+    assertEquals(418, e.status());
+    assertEquals("text/plain", e.contentType());
+    assertEquals(edited.length, e.size());
+    assertEquals("edited", e.source());
+    assertNull(store.response(a.responseHash()));
+    store.replaceResponse("c", e.id(), edited); // same bytes: blob must survive
+    assertArrayEquals(edited, store.response(e.responseHash()));
+
+    byte[] raw = OK.getBytes(StandardCharsets.ISO_8859_1);
+    Replay.Exchange meta = new Replay.Exchange("x", "GET", "https", "example.com", 443, "/a", "",
+        0, "", 0, ReplayBundleTest.sha(OK), 1234, "har");
+    assertThrows(IllegalArgumentException.class, () -> store.put("c", meta, "other".getBytes()));
+    Replay.Exchange p = store.put("c", meta, raw);
+    assertEquals(List.of(p), store.exchanges("c")); // replaced the edited one (same identity)
+    assertEquals(1234, p.recordedAt());
+    assertEquals("har", p.source());
+    assertEquals(200, p.status());
+    assertEquals(new ReplayStore(root, 1 << 20).usedBytes(), store.usedBytes());
+    ReplayStore tiny = new ReplayStore(fake(), 10);
+    tiny.create("c");
+    assertThrows(Replay.QuotaExceeded.class, () -> tiny.put("c", meta, raw));
+  }
+
+  @Test
   void renameAndNameValidation() {
     ReplayStore store = new ReplayStore(root, 1 << 20);
     store.create("a");

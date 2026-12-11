@@ -91,14 +91,24 @@ public final class Replayer {
 
   private final ReplayStore store;
   private final Executor background;
+  private final java.util.function.Predicate<String> inScope;
+  private final Map<String, java.util.concurrent.atomic.LongAdder> served =
+      new java.util.concurrent.ConcurrentHashMap<>();
   private final AtomicReference<Snapshot> snapshot = new AtomicReference<>();
   private final LinkedHashMap<String, Missing> missing = new LinkedHashMap<>();
   private final AtomicLong version = new AtomicLong();
 
   /** @param store null when project persistence is unavailable (module stays inert) */
   public Replayer(ReplayStore store, Executor background) {
+    this(store, background, url -> false);
+  }
+
+  /** @param inScope Burp Target scope; Record mode also captures in-scope hosts not yet recorded */
+  public Replayer(ReplayStore store, Executor background,
+      java.util.function.Predicate<String> inScope) {
     this.store = store;
     this.background = background;
+    this.inScope = inScope;
     snapshot.set(new Snapshot(Config.empty(), Map.of(), Set.of()));
   }
 
@@ -145,9 +155,19 @@ public final class Replayer {
     Snapshot current = snapshot.get();
     Config config = current.config;
     if (config.mode() == Replay.Mode.OFF || store == null || tool == null
-        || !config.tools().contains(tool.name())
-        || !current.origins.contains(origin(request.protocol(), request.host(), request.port())))
+        || !config.tools().contains(tool.name()))
       return null;
+    boolean known = current.origins.contains(origin(request.protocol(), request.host(), request.port()));
+    if (config.mode() == Replay.Mode.RECORD) {
+      if (known) return new Fetch(true);
+      try {
+        return inScope.test(request.protocol() + "://" + request.host() + ":" + request.port()
+            + request.path()) ? new Fetch(true) : null;
+      } catch (RuntimeException e) {
+        return null;
+      }
+    }
+    if (!known) return null;
     String method = request.method().toUpperCase(Locale.ROOT);
     String lookup = method.equals("HEAD") ? "GET" : method;
     List<Replay.Exchange> candidates =
@@ -166,7 +186,12 @@ public final class Replayer {
             .orElse(chosen);
       }
       byte[] raw = store.response(chosen.responseHash());
-      if (raw != null) return new Hit(chosen, raw);
+      if (raw != null) {
+        served.computeIfAbsent(chosen.id(), id -> new java.util.concurrent.atomic.LongAdder())
+            .increment();
+        version.incrementAndGet();
+        return new Hit(chosen, raw);
+      }
     }
     if (config.mode() == Replay.Mode.STRICT) {
       String url = request.safeUrl();
@@ -189,6 +214,8 @@ public final class Replayer {
     background.execute(
         () -> {
           try {
+            // Record mode may start from an empty project.
+            if (!store.collections().contains(config.collection())) store.create(config.collection());
             store.add(config.collection(), new Replay.Draft(request.method(), request.protocol(),
                 request.host(), request.port(), request.path(), requestBody, rawResponse,
                 "record"));
@@ -200,6 +227,12 @@ public final class Replayer {
                 "Recording failed (" + e.getClass().getSimpleName() + ")", true);
           }
         });
+  }
+
+  /** How often a recording was served this session (coverage). */
+  public long served(String exchangeId) {
+    var count = served.get(exchangeId);
+    return count == null ? 0 : count.sum();
   }
 
   public List<Missing> missing() {

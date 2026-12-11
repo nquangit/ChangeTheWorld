@@ -9,7 +9,8 @@ public final class Replay {
   public enum Mode {
     OFF("Off"),
     STRICT("Strict — never reach the network"),
-    HYBRID("Hybrid — replay hits, fetch and record misses");
+    HYBRID("Hybrid — replay hits, fetch and record misses"),
+    RECORD("Record — always fetch, update recordings");
     private final String label;
 
     Mode(String label) {

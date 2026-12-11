@@ -84,11 +84,19 @@ The **Offline** tab keeps collections of recorded responses inside the Burp proj
 2. **Pick a mode**:
    - **Strict**: recorded requests are served locally. Anything else on a recorded host gets a local `504` (marked `X-CTW-Offline: miss`) and appears in the *Missing* list. It never goes to the network.
    - **Hybrid**: recorded requests are served locally. Misses go to the server and, with *Record misses* on, their responses are added to the collection.
+   - **Record**: everything goes to the server and every response updates the recordings ("refresh"). Hosts already in the collection and hosts in Burp's Target scope are captured, so an empty collection can be filled by just browsing an in-scope app.
    - **Off**.
    Only hosts present in the collection are affected; other traffic passes through untouched.
 3. **Go offline** switches to Strict and pins every recorded host to `127.0.0.1` in Burp's hostname resolution overrides. Burp resolves DNS before extensions see a request, so this makes recorded hosts work with no network at all. **Back online** switches to Hybrid and removes only the overrides CTW added.
 
 Matching uses method + scheme + host + port + path + query. Query parameter order is ignored, and the *Ignored query params* list (cache busters like `_`, `ts`, `cb`) is dropped. Several recordings of the same POST are told apart by request body; otherwise the newest wins. HEAD is answered from the GET recording. Upstream-mode mock rules still apply on top of a replayed response, so a recorded app can be tweaked without editing the recording. Replayed items get a `CTW replay <collection> #<id>` note in Proxy history.
+
+**Versions and editing**
+- **Snapshots…** freezes the collection under a name (for example `v1.2`), compares a snapshot with the current state, restores it, or deletes it. Before every delete, import or restore CTW takes an automatic snapshot. The newest 10 automatic snapshots are kept, so there is nothing to clean up by hand. Snapshots share stored bodies, so they cost almost no space.
+- **Compare with collection…** lists added, removed and changed recordings between two collections, for example two app versions. Double-click a changed row to open both responses in Burp Comparer.
+- **Edit in IDE** writes the selected recording's body, decompressed, to `~/ChangeTheWorld/edits/` and opens it with the system editor. Every save updates the recording within a second (headers are kept, and `Content-Length` is fixed). A status line shows what was applied.
+- The **Served** column counts how often each recording was replayed this session (coverage). The footer shows how many were served.
+- **Export…** writes the collection, or only the selected rows, to a `.ctw.zip` bundle. `Set-Cookie` headers are removed by default before sharing. **Import bundle…** adds a bundle to the current collection, after checking sizes, paths and hashes.
 
 Storage is capped at 512 MiB per project; when full, new recordings are refused (shown in the status line and diagnostics) and existing ones keep working. Deleting recordings or collections frees their space automatically.
 

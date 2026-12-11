@@ -23,6 +23,10 @@ import java.util.zip.GZIPOutputStream;
  *   c.&lt;uuid&gt;                      child object per collection
  *     name                        string: collection name
  *     e.&lt;exchange id&gt;            string: Replay.Exchange JSON
+ *   s.&lt;uuid&gt;                      child object per snapshot (hidden from collections())
+ *     coll                        string: owning collection's child key (c.&lt;uuid&gt;, survives rename)
+ *     name, createdAt, auto       string, long, boolean
+ *     e.&lt;exchange id&gt;            string: Replay.Exchange JSON (blobs shared, ref-counted)
  * </pre>
  *
  * Called from Burp HTTP threads and the background I/O worker, never the EDT.
@@ -33,17 +37,24 @@ final class ReplayStore {
   private static final long CACHE_BYTES = 32L << 20;
   private static final Gson GSON = new Gson();
 
+  private static final int AUTO_KEEP = 10;
+
   private record Coll(String key, PersistedObject obj, Map<String, Replay.Exchange> exchanges) {}
+
+  private record Snap(
+      String id, String coll, String name, long createdAt, boolean auto, Map<String, Replay.Exchange> exchanges) {}
 
   private final PersistedObject data;
   private final PersistedObject blobs;
   private final long quota;
   private final Map<String, Coll> collections = new HashMap<>();
+  private final Map<String, Snap> snaps = new HashMap<>();
   private final Map<String, Integer> refs = new HashMap<>();
   private final Map<String, Long> blobSizes = new HashMap<>();
   private final LinkedHashMap<String, byte[]> cache = new LinkedHashMap<>(16, 0.75f, true);
   private long used;
   private long cached;
+  private long lastSnapshot;
 
   ReplayStore(PersistedObject root, long quotaBytes) {
     this.quota = quotaBytes;
@@ -59,23 +70,45 @@ final class ReplayStore {
       String name = obj == null ? null : obj.getString("name");
       if (name == null || !validName(name) || collections.containsKey(name)) continue;
       Coll c = new Coll(key, obj, new HashMap<>());
-      for (String k : obj.stringKeys()) {
-        if (!k.startsWith("e.")) continue;
-        try {
-          Replay.Exchange e = GSON.fromJson(obj.getString(k), Replay.Exchange.class);
-          if (e == null || !k.equals("e." + e.id()) || !blobSizes.containsKey(e.responseHash()))
-            continue;
-          c.exchanges.put(e.id(), e);
-          refs.merge(e.responseHash(), 1, Integer::sum);
-        } catch (RuntimeException ignored) {
-          // one bad entry never breaks loading
-        }
-      }
+      loadExchanges(obj, c.exchanges);
       collections.put(name, c);
+    }
+    Set<String> collKeys = new HashSet<>();
+    collections.values().forEach(c -> collKeys.add(c.key));
+    for (String key : data.childObjectKeys()) {
+      if (!key.startsWith("s.")) continue;
+      PersistedObject obj = data.getChildObject(key);
+      String coll = obj == null ? null : obj.getString("coll");
+      String name = obj == null ? null : obj.getString("name");
+      Long at = obj == null ? null : obj.getLong("createdAt");
+      Boolean auto = obj == null ? null : obj.getBoolean("auto");
+      if (!collKeys.contains(coll) || name == null || at == null || auto == null) {
+        data.deleteChildObject(key); // orphaned or corrupt snapshot
+        continue;
+      }
+      Snap s = new Snap(key.substring(2), coll, name, at, auto, new HashMap<>());
+      loadExchanges(obj, s.exchanges);
+      snaps.put(s.id, s);
+      lastSnapshot = Math.max(lastSnapshot, at);
     }
     for (String hash : List.copyOf(blobSizes.keySet())) {
       if (refs.containsKey(hash)) used += blobSizes.get(hash);
       else dropBlob(hash);
+    }
+  }
+
+  private void loadExchanges(PersistedObject obj, Map<String, Replay.Exchange> into) {
+    for (String k : obj.stringKeys()) {
+      if (!k.startsWith("e.")) continue;
+      try {
+        Replay.Exchange e = GSON.fromJson(obj.getString(k), Replay.Exchange.class);
+        if (e == null || !k.equals("e." + e.id()) || !blobSizes.containsKey(e.responseHash()))
+          continue;
+        into.put(e.id(), e);
+        refs.merge(e.responseHash(), 1, Integer::sum);
+      } catch (RuntimeException ignored) {
+        // one bad entry never breaks loading
+      }
     }
   }
 
@@ -105,9 +138,61 @@ final class ReplayStore {
 
   synchronized void delete(String name) {
     Coll c = get(name);
+    for (Snap s : List.copyOf(snaps.values())) if (s.coll.equals(c.key)) dropSnap(s);
     data.deleteChildObject(c.key);
     collections.remove(name);
     for (Replay.Exchange e : c.exchanges.values()) release(e.responseHash());
+  }
+
+  synchronized Replay.Snapshot snapshot(String collection, String name, boolean auto) {
+    Coll c = get(collection);
+    String n = name == null ? "" : name.trim();
+    if (!auto && (n.isEmpty() || n.length() > 64))
+      throw new IllegalArgumentException("Snapshot name must be 1-64 characters");
+    Snap s = takeSnap(c, auto ? Objects.requireNonNull(name, "name") : n, auto);
+    pruneAutos(c);
+    return view(s);
+  }
+
+  /** Newest first. */
+  synchronized List<Replay.Snapshot> snapshots(String collection) {
+    Coll c = collections.get(collection);
+    if (c == null) return List.of();
+    return snaps.values().stream()
+        .filter(s -> s.coll.equals(c.key))
+        .sorted(Comparator.comparingLong(Snap::createdAt).reversed())
+        .map(this::view)
+        .toList();
+  }
+
+  synchronized List<Replay.Exchange> snapshotExchanges(String snapshotId) {
+    Snap s = snaps.get(snapshotId);
+    if (s == null) return List.of();
+    List<Replay.Exchange> list = new ArrayList<>(s.exchanges.values());
+    list.sort(Comparator.comparingLong(Replay.Exchange::recordedAt));
+    return list;
+  }
+
+  /** Auto-snapshots the collection as "Before restore", then makes it equal to the snapshot. */
+  synchronized void restore(String collection, String snapshotId) {
+    Coll c = get(collection);
+    Snap s = snaps.get(snapshotId);
+    if (s == null || !s.coll.equals(c.key))
+      throw new IllegalArgumentException("No snapshot " + snapshotId + " in " + collection);
+    takeSnap(c, "Before restore", true);
+    // reference the target blobs first so clearing the collection never drops them
+    s.exchanges.values().forEach(e -> refs.merge(e.responseHash(), 1, Integer::sum));
+    for (Replay.Exchange e : List.copyOf(c.exchanges.values())) removeEntry(c, e);
+    for (Replay.Exchange e : s.exchanges.values()) {
+      c.obj.setString("e." + e.id(), GSON.toJson(e));
+      c.exchanges.put(e.id(), e);
+    }
+    pruneAutos(c); // after restoring, so pruning can never drop the snapshot being restored
+  }
+
+  synchronized void deleteSnapshot(String snapshotId) {
+    Snap s = snaps.get(snapshotId);
+    if (s != null) dropSnap(s);
   }
 
   synchronized List<Replay.Exchange> exchanges(String collection) {
@@ -124,13 +209,42 @@ final class ReplayStore {
   }
 
   synchronized Replay.Exchange add(String collection, Replay.Draft d) {
-    if (d.rawResponse().length > MAX_RESPONSE)
-      throw new IllegalArgumentException("Response larger than 32 MiB");
     Coll c = get(collection);
-    String hash = sha256(d.rawResponse());
     String bodyHash = d.requestBody().length == 0 ? "" : sha256(d.requestBody());
+    return insert(c, exchange(UUID.randomUUID().toString(), d.method(), d.scheme(), d.host(),
+        d.port(), d.path(), bodyHash, d.rawResponse(), System.currentTimeMillis(), d.source()));
+  }
+
+  /** Imports a recording keeping its identity, time and source; raw must hash to responseHash. */
+  synchronized Replay.Exchange put(String collection, Replay.Exchange m, byte[] raw) {
+    Coll c = get(collection);
+    if (!sha256(raw).equals(m.responseHash()))
+      throw new IllegalArgumentException("Response does not match its SHA-256");
+    return insert(c, exchange(UUID.randomUUID().toString(), m.method(), m.scheme(), m.host(),
+        m.port(), m.path(), m.requestBodyHash(), raw, m.recordedAt(), m.source()));
+  }
+
+  /** Swaps the stored response of one recording (same id and request), marked "edited". */
+  synchronized Replay.Exchange replaceResponse(String collection, String exchangeId, byte[] raw) {
+    Coll c = get(collection);
+    Replay.Exchange old = c.exchanges.get(exchangeId);
+    if (old == null) throw new IllegalArgumentException("No exchange " + exchangeId);
+    Replay.Exchange e = exchange(old.id(), old.method(), old.scheme(), old.host(), old.port(),
+        old.path(), old.requestBodyHash(), raw, System.currentTimeMillis(), "edited");
+    refs.merge(e.responseHash(), 1, Integer::sum); // before release: the hash may be unchanged
+    release(old.responseHash());
+    c.obj.setString("e." + e.id(), GSON.toJson(e));
+    c.exchanges.put(e.id(), e);
+    return e;
+  }
+
+  /** Stores the blob (size and quota checked) and builds metadata parsed from the raw response. */
+  private Replay.Exchange exchange(String id, String method, String scheme, String host, int port,
+      String path, String bodyHash, byte[] raw, long at, String source) {
+    if (raw.length > MAX_RESPONSE) throw new IllegalArgumentException("Response larger than 32 MiB");
+    String hash = sha256(raw);
     if (!blobSizes.containsKey(hash)) {
-      byte[] gz = gzip(d.rawResponse());
+      byte[] gz = gzip(raw);
       if (used + gz.length > quota)
         throw new Replay.QuotaExceeded(
             "Replay storage quota exceeded (" + (used + gz.length) + " > " + quota + " bytes)");
@@ -138,30 +252,60 @@ final class ReplayStore {
       blobSizes.put(hash, (long) gz.length);
       used += gz.length;
     }
-    String[] head = head(d.rawResponse());
-    Replay.Exchange e =
-        new Replay.Exchange(
-            UUID.randomUUID().toString(),
-            d.method(),
-            d.scheme(),
-            d.host(),
-            d.port(),
-            d.path(),
-            bodyHash,
-            status(head[0]),
-            head[1],
-            d.rawResponse().length,
-            hash,
-            System.currentTimeMillis(),
-            d.source());
+    String[] head = head(raw);
+    return new Replay.Exchange(id, method, scheme, host, port, path, bodyHash, status(head[0]),
+        head[1], raw.length, hash, at, source);
+  }
+
+  private Replay.Exchange insert(Coll c, Replay.Exchange e) {
     c.obj.setString("e." + e.id(), GSON.toJson(e));
     c.exchanges.put(e.id(), e);
-    refs.merge(hash, 1, Integer::sum);
+    refs.merge(e.responseHash(), 1, Integer::sum);
     // newest wins: drop older recordings of the same request in this collection
     for (Replay.Exchange old : List.copyOf(c.exchanges.values())) {
       if (old != e && sameRequest(old, e)) removeEntry(c, old);
     }
     return e;
+  }
+
+  private Snap takeSnap(Coll c, String name, boolean auto) {
+    // strictly increasing so "newest first" is stable within one millisecond and across reloads
+    lastSnapshot = Math.max(System.currentTimeMillis(), lastSnapshot + 1);
+    Snap s = new Snap(UUID.randomUUID().toString(), c.key, name, lastSnapshot, auto,
+        new HashMap<>(c.exchanges));
+    PersistedObject obj = child(data, "s." + s.id);
+    obj.setString("coll", c.key);
+    obj.setString("name", name);
+    obj.setLong("createdAt", s.createdAt);
+    obj.setBoolean("auto", auto);
+    for (Replay.Exchange e : s.exchanges.values()) {
+      obj.setString("e." + e.id(), GSON.toJson(e));
+      refs.merge(e.responseHash(), 1, Integer::sum);
+    }
+    snaps.put(s.id, s);
+    return s;
+  }
+
+  private void pruneAutos(Coll c) {
+    snaps.values().stream()
+        .filter(s -> s.auto && s.coll.equals(c.key))
+        .sorted(Comparator.comparingLong(Snap::createdAt).reversed())
+        .skip(AUTO_KEEP)
+        .toList()
+        .forEach(this::dropSnap);
+  }
+
+  private void dropSnap(Snap s) {
+    data.deleteChildObject("s." + s.id);
+    snaps.remove(s.id);
+    for (Replay.Exchange e : s.exchanges.values()) release(e.responseHash());
+  }
+
+  private Replay.Snapshot view(Snap s) {
+    String name = "";
+    for (Map.Entry<String, Coll> e : collections.entrySet())
+      if (e.getValue().key.equals(s.coll)) name = e.getKey();
+    return new Replay.Snapshot(s.id, name, s.name, s.createdAt, s.auto, s.exchanges.size());
   }
 
   synchronized void remove(String collection, Collection<String> ids) {
