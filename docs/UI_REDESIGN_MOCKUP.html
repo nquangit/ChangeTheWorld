@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>ChangeTheWorld — đề xuất giao diện gọn</title>
+<style>
+:root{--bg:#f4f5f7;--panel:#fff;--line:#d9dce1;--muted:#6b7280;--text:#1f2328;--accent:#4f46e5;--accent-bg:#eef2ff;--ok:#15803d;--ok-bg:#dcfce7;--warn:#b45309;--warn-bg:#fef3c7;--danger:#b91c1c;--danger-bg:#fee2e2;--sel:#dbeafe}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--text);background:var(--bg)}
+.wrap{max-width:1180px;margin:0 auto;padding:24px 20px 60px}
+h1{font-size:22px;margin:0 0 4px}
+h2{font-size:16px;margin:32px 0 10px}
+p.lead{color:var(--muted);margin:0 0 18px;max-width:820px}
+.note{background:var(--warn-bg);border:1px solid #fcd34d;border-radius:6px;padding:8px 12px;margin:10px 0;color:#78350f}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.card h3{margin:0 0 8px;font-size:14px}
+ul.tight{margin:0;padding-left:18px}ul.tight li{margin:3px 0}
+table.cmp{border-collapse:collapse;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+table.cmp th,table.cmp td{border-bottom:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+table.cmp th{background:#f9fafb;font-weight:600}
+.num{font-variant-numeric:tabular-nums;font-weight:600}
+.down{color:var(--ok)}
+
+/* ---------- Burp-like window ---------- */
+.burp{background:#fff;border:1px solid #bfc4cc;border-radius:8px;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,.06);margin-top:10px}
+.burp-top{background:#e9ebef;border-bottom:1px solid #bfc4cc;padding:4px 10px;font-size:12px;color:#444;display:flex;gap:16px}
+.burp-top span.on{font-weight:600;color:#111;border-bottom:2px solid #ff6633}
+.shell{height:560px;display:flex;flex-direction:column}
+.tabsbar{display:flex;align-items:flex-end;border-bottom:1px solid var(--line);padding:0 10px;background:#fafafa;gap:2px}
+.tab{padding:8px 14px;border:1px solid transparent;border-bottom:none;border-radius:6px 6px 0 0;cursor:pointer;color:#374151;user-select:none}
+.tab.on{background:#fff;border-color:var(--line);margin-bottom:-1px;font-weight:600}
+.tabsbar .spacer{flex:1}
+.wschip{position:relative;margin:0 0 5px;display:flex;align-items:center;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:14px;padding:3px 10px;cursor:pointer}
+.chip b{font-weight:600}
+.pill{font-size:11px;border-radius:10px;padding:1px 8px;background:#f3f4f6;color:#374151;white-space:nowrap}
+.pill.ok{background:var(--ok-bg);color:var(--ok)}.pill.warn{background:var(--warn-bg);color:var(--warn)}.pill.off{color:#9ca3af}
+.view{flex:1;display:none;min-height:0}
+.view.on{display:flex;flex-direction:column}
+.view,.toolbar{position:relative}
+.toolbar{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.toolbar .grow{flex:1}
+label.field{display:flex;align-items:center;gap:6px;color:#374151}
+select,input[type=text]{font:inherit;border:1px solid #c7ccd3;border-radius:4px;padding:3px 6px;background:#fff}
+.btn{font:inherit;border:1px solid #c7ccd3;background:#fff;border-radius:5px;padding:4px 10px;cursor:pointer;position:relative}
+.btn.primary{background:var(--accent-bg);border-color:#c7d2fe;color:#3730a3;font-weight:600}
+.btn.success{background:var(--ok-bg);border-color:#bbf7d0;color:#166534;font-weight:600}
+.btn.danger{background:var(--danger-bg);border-color:#fecaca;color:#991b1b}
+.btn.dd::after{content:" ▾";color:#6b7280}
+.switch{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+.switch i{width:30px;height:16px;border-radius:8px;background:#cbd5e1;position:relative;display:inline-block;transition:.15s}
+.switch i::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:.15s}
+.switch.on i{background:#22c55e}.switch.on i::after{left:16px}
+.seg{display:inline-flex;border:1px solid #c7ccd3;border-radius:5px;overflow:hidden}
+.seg span{padding:3px 10px;cursor:pointer;border-right:1px solid #c7ccd3;background:#fff}
+.seg span:last-child{border-right:none}
+.seg span.on{background:var(--accent);color:#fff}
+.split{flex:1;display:grid;grid-template-columns:300px 1fr;min-height:0}
+.list{border-right:1px solid var(--line);overflow:auto;position:relative}
+.row{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid #f0f1f3;cursor:default}
+.row.sel{background:var(--sel)}
+.row .t{font-weight:600}.row .s{color:var(--muted);font-size:12px}
+.row .col{display:flex;flex-direction:column;min-width:0}
+.row .s{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hint{color:#9ca3af;text-align:center;padding:18px 10px;font-style:italic}
+.form{padding:12px 16px;overflow:auto}
+.sect{border:1px solid var(--line);border-radius:6px;margin-bottom:10px}
+.sect>header{padding:6px 10px;background:#f9fafb;font-weight:600;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;cursor:pointer}
+.sect>div{padding:8px 10px;display:grid;grid-template-columns:150px 1fr;gap:6px 10px;align-items:center}
+.sect.collapsed>div{display:none}
+.sect.collapsed>header{border-bottom:none}
+.formfoot{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:4px}
+.muted{color:var(--muted)}
+.testbar{border-top:1px solid var(--line);padding:7px 10px;display:flex;gap:8px;align-items:center;background:#fafafa}
+.testbar input{flex:1}
+.ok-text{color:var(--ok)}
+table.grid{border-collapse:collapse;width:100%}
+table.grid th,table.grid td{padding:5px 8px;border-bottom:1px solid #f0f1f3;text-align:left;white-space:nowrap}
+table.grid th{background:#f9fafb;position:sticky;top:0;font-weight:600;border-bottom:1px solid var(--line)}
+table.grid tr.sel td{background:var(--sel)}
+.tablewrap{flex:1;overflow:auto;min-height:0}
+.missing{border-top:1px solid var(--line);background:#fffbeb}
+.missing>header{padding:6px 10px;cursor:pointer;display:flex;gap:8px;align-items:center}
+.missing>div{padding:0 10px 8px;display:none;font-family:Consolas,monospace;font-size:12px;color:#7c2d12}
+.missing.open>div{display:block}
+.footer{border-top:1px solid var(--line);padding:5px 10px;display:flex;gap:12px;align-items:center;color:var(--muted);font-size:12px}
+.bar{width:140px;height:6px;border-radius:3px;background:#e5e7eb;overflow:hidden;display:inline-block;vertical-align:middle}
+.bar i{display:block;height:100%;width:23%;background:#6366f1}
+/* menus */
+.menu{position:absolute;z-index:20;background:#fff;border:1px solid #c7ccd3;border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.12);padding:4px 0;min-width:210px;display:none}
+.menu.open{display:block}
+.menu .mi{padding:5px 12px 5px 14px;cursor:pointer;border-left:3px solid transparent;display:flex;justify-content:space-between;gap:16px}
+.menu .mi:hover{background:#f3f4f6}
+.menu .mi kbd{font:11px Consolas,monospace;color:#9ca3af}
+.menu .sep{height:1px;background:#e5e7eb;margin:4px 0}
+.menu .g-create{border-left-color:#6366f1;color:#3730a3}
+.menu .g-run{border-left-color:#22c55e;color:#166534}
+.menu .g-copy{border-left-color:#0ea5e9;color:#075985}
+.menu .g-del{border-left-color:#ef4444;color:#991b1b;background:#fef2f2}
+.menu .radio::before{content:"○ ";color:#9ca3af}.menu .radio.on::before{content:"● ";color:var(--accent)}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#111827;color:#fff;padding:7px 14px;border-radius:6px;opacity:0;transition:.2s;pointer-events:none}
+.toast.show{opacity:.92}
+.callout{font-size:11px;background:#fef9c3;border:1px dashed #eab308;border-radius:4px;padding:1px 6px;color:#713f12}
+.stack{display:flex;flex-direction:column;gap:10px;padding:14px 16px;overflow:auto}
+.settings .card{max-width:760px}
+.settings .card .rowline{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
+@media (max-width:900px){.grid2{grid-template-columns:1fr}.split{grid-template-columns:220px 1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>ChangeTheWorld — đề xuất giao diện gọn hơn</h1>
+<p class="lead">Mockup tương tác (HTML tĩnh, dữ liệu giả). Bấm các tab, mở menu <b>▾</b>, <b>nhấp chuột phải</b> vào dòng trong danh sách/bảng để xem thao tác. Bố cục theo đúng quy ước UI của Corestra; chỉ đọc Corestra, không sửa gì bên đó.</p>
+
+<div class="grid2">
+  <div class="card">
+    <h3>Vấn đề hiện tại</h3>
+    <ul class="tight">
+      <li>Mỗi tab có 1–2 hàng nút dài (Offline có <b>18</b> nút/ô tick nằm phơi ra).</li>
+      <li>Thanh Workspace chiếm cả một hàng với 5 nút, lặp lại thông tin của từng tab.</li>
+      <li>Thao tác theo dòng (Delete, Up/Down, Edit in IDE…) là nút rời, phải chọn dòng rồi tìm nút.</li>
+      <li>Cài đặt ít dùng (tools, ignored params, record misses) nằm ngang hàng với thao tác chính.</li>
+      <li>Thông báo nằm ở nhãn status, dễ bị ghi đè và không ai để ý.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>Nguyên tắc lấy từ Corestra</h3>
+    <ul class="tight">
+      <li><b>Thao tác theo dòng ở menu chuột phải</b> (<code>RowActions</code>): double-click/Enter = sửa, Delete = xoá, Ctrl+C = copy URL.</li>
+      <li><b>Toolbar chỉ giữ nút quy trình chính</b> (Save, Import, Go offline). Còn lại vào menu <b>▾</b>.</li>
+      <li>Menu chia nhóm có màu (Tạo · Sửa · Chạy · Copy · Xoá) như <code>MenuGroup</code>.</li>
+      <li>Danh sách trống hiện gợi ý “Chuột phải để thêm…” (<code>EmptyHint</code>).</li>
+      <li>Phản hồi nhanh bằng <b>Toast</b>, không dùng hộp thoại hay nhãn status.</li>
+      <li>Tùy chọn nâng cao gập lại; tab cuối <b>Settings</b> chứa import/export, dung lượng, diagnostics (như tab Project của Corestra).</li>
+      <li>Chạy tốt ở cửa sổ Burp ~1280×720 (toolbar tự xuống dòng, sidebar giữ kích thước).</li>
+    </ul>
+  </div>
+</div>
+
+<h2>Mockup</h2>
+<div class="note">Gợi ý thử: tab <b>Router</b> → chuột phải vào một route; tab <b>Offline</b> → bấm <b>Import ▾</b>, đổi Mode, bấm <b>Go offline</b>, chuột phải vào bảng; bấm chip <b>Workspace</b> góc phải.</div>
+
+<div class="burp">
+  <div class="burp-top"><span>Dashboard</span><span>Target</span><span>Proxy</span><span>Repeater</span><span class="on">ChangeTheWorld</span><span>Extensions</span></div>
+  <div class="shell">
+    <div class="tabsbar">
+      <div class="tab on" data-v="mock">Mock</div>
+      <div class="tab" data-v="router">Router</div>
+      <div class="tab" data-v="offline">Offline</div>
+      <div class="tab" data-v="settings">Settings</div>
+      <div class="spacer"></div>
+      <div class="wschip">
+        <span class="pill ok" id="p-mock">Mock on</span>
+        <span class="pill ok" id="p-route">Route uat</span>
+        <span class="pill warn" id="p-off">Offline Hybrid · shop</span>
+        <span class="chip" data-menu="m-ws">Workspace: <b id="wsname">UAT</b> ▾</span>
+        <div class="menu" id="m-ws" style="right:0;top:28px">
+          <div class="mi radio" data-ws="PROD">PROD</div>
+          <div class="mi radio on" data-ws="UAT">UAT</div>
+          <div class="mi radio" data-ws="Offline demo">Offline demo</div>
+          <div class="sep"></div>
+          <div class="mi g-create" data-toast="Đã lưu cấu hình hiện tại thành workspace mới">Save current as…</div>
+          <div class="mi" data-toast="Đã cập nhật UAT từ cấu hình hiện tại">Update “UAT”</div>
+          <div class="sep"></div>
+          <div class="mi g-del" data-toast="Đã xoá workspace (rule/route/bản ghi giữ nguyên)">Delete “UAT”</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MOCK -->
+    <div class="view on" id="v-mock">
+      <div class="toolbar">
+        <span class="switch on" data-pill="p-mock" data-label="Mock"><i></i>Overrides on</span>
+        <span class="grow"></span>
+        <button class="btn primary" data-toast="Rule mới: điền form bên phải rồi Save">+ New rule</button>
+        <span class="callout">Import/Export JSON, Debug → tab Settings</span>
+      </div>
+      <div class="split">
+        <div class="list" data-ctx="m-rule">
+          <div class="row sel"><input type="checkbox" checked><div class="col"><span class="t">Feature flag on</span><span class="s">shop.test /api/flags · immediate</span></div></div>
+          <div class="row"><input type="checkbox" checked><div class="col"><span class="t">app.js local</span><span class="s">*.shop.test /static/**/app.js · file</span></div></div>
+          <div class="row"><input type="checkbox"><div class="col"><span class="t">Slow search 500</span><span class="s">shop.test /search · raw</span></div></div>
+          <div class="hint">Chuột phải để thêm, nhân bản, sắp xếp, xoá</div>
+        </div>
+        <div class="form">
+          <section class="sect"><header>Match <span class="muted">shop.test /api/flags</span></header>
+            <div><span>Host</span><span><input type="text" value="shop.test" size="22"> <select><option>Exact</option><option>Wildcard</option><option>Regex</option></select></span>
+            <span>Path</span><span><input type="text" value="/api/flags" size="22"> <select><option>Exact</option><option>Prefix</option><option>Glob</option></select></span></div></section>
+          <section class="sect"><header>Response <span class="muted">Inline · 200 · Respond immediately</span></header>
+            <div><span>Source</span><span><select><option>Inline body</option><option>Local file</option><option>Raw HTTP</option></select></span>
+            <span>Body</span><span><input type="text" value='{"featureEnabled":true}' style="width:100%"></span></div></section>
+          <section class="sect collapsed"><header>Advanced (ports, methods, conditions, scope, cache) <span>▸</span></header>
+            <div><span>Ports</span><span><input type="text" value="*"></span></div></section>
+          <div class="formfoot"><span class="muted">Ctrl+S</span><button class="btn">Discard</button><button class="btn primary" data-toast="Đã lưu rule">Save</button></div>
+        </div>
+      </div>
+      <div class="menu" id="m-rule">
+        <div class="mi g-create">New rule</div>
+        <div class="mi g-create">Duplicate</div>
+        <div class="sep"></div>
+        <div class="mi">Edit <kbd>Enter</kbd></div>
+        <div class="mi">Enable / Disable <kbd>Space</kbd></div>
+        <div class="mi">Move up <kbd>Alt+↑</kbd></div>
+        <div class="mi">Move down <kbd>Alt+↓</kbd></div>
+        <div class="sep"></div>
+        <div class="mi g-run">Test against selected request…</div>
+        <div class="sep"></div>
+        <div class="mi g-del">Delete <kbd>Del</kbd></div>
+      </div>
+    </div>
+
+    <!-- ROUTER -->
+    <div class="view" id="v-router">
+      <div class="toolbar">
+        <span class="switch on" data-pill="p-route" data-label="Route"><i></i>Router on</span>
+        <label class="field">Profile <span class="btn dd" data-menu="m-prof">uat</span></label>
+        <div class="menu" id="m-prof" style="left:130px;top:118px">
+          <div class="mi radio">prod-mirror</div><div class="mi radio on">uat</div><div class="mi radio">local</div>
+          <div class="sep"></div>
+          <div class="mi g-create">New profile…</div><div class="mi g-create">Duplicate “uat”</div><div class="mi">Rename…</div>
+          <div class="sep"></div><div class="mi g-del">Delete “uat”…</div>
+        </div>
+        <label class="field">Tools <span class="btn dd" data-menu="m-tools">Proxy, Repeater</span></label>
+        <div class="menu" id="m-tools" style="left:250px;top:118px">
+          <div class="mi">☑ Proxy</div><div class="mi">☑ Repeater</div><div class="mi">☐ Intruder</div><div class="mi">☐ Scanner</div><div class="mi">☐ Extensions</div><div class="mi">☐ Target</div>
+        </div>
+        <span class="grow"></span>
+        <button class="btn primary" data-toast="Route mới ở cuối danh sách">+ New route</button>
+      </div>
+      <div class="split">
+        <div class="list" data-ctx="m-route">
+          <div class="row sel"><input type="checkbox" checked><div class="col"><span class="t">API → UAT</span><span class="s">api.shop.test → https://api.uat.shop.test</span></div></div>
+          <div class="row"><input type="checkbox" checked><div class="col"><span class="t">Web → UAT</span><span class="s">www.shop.test → https://uat.shop.test</span></div></div>
+          <div class="row"><input type="checkbox"><div class="col"><span class="t">v1 → v2</span><span class="s">api.shop.test /api/v1/ → /v2/</span></div></div>
+          <div class="hint">Thứ tự từ trên xuống; route đầu tiên khớp sẽ thắng</div>
+        </div>
+        <div class="form">
+          <section class="sect"><header>Match</header>
+            <div><span>Host</span><span><input type="text" value="api.shop.test" size="24"> <select><option>Exact</option><option>Wildcard</option><option>Regex</option></select></span>
+            <span>Path</span><span><input type="text" value="/" size="24"> <select><option>Prefix</option><option>Glob</option><option>Regex</option></select></span></div></section>
+          <section class="sect"><header>Send to</header>
+            <div><span>Target</span><span><input type="text" value="https://api.uat.shop.test" size="34"> <span class="muted">(để trống phần nào = giữ nguyên)</span></span>
+            <span>Path prefix</span><span><input type="text" placeholder="/api/v1/" size="12"> → <input type="text" placeholder="/v2/" size="12"></span></div></section>
+          <section class="sect collapsed"><header>Advanced (Host header, strip auth, rewrite, ports, methods, scope) <span>▸</span></header>
+            <div><span>Host header</span><span><select><option>Target host</option><option>Keep original</option></select></span>
+            <span></span><label><input type="checkbox"> Strip Authorization and Cookie</label>
+            <span></span><label><input type="checkbox" checked> Rewrite Location and Set-Cookie back</label></div></section>
+          <div class="formfoot"><button class="btn">Discard</button><button class="btn primary" data-toast="Đã lưu route API → UAT">Save</button></div>
+        </div>
+      </div>
+      <div class="testbar"><span class="muted">Test URL</span><input type="text" value="https://api.shop.test/v1/me?x=1"><span class="ok-text">API → UAT → https://api.uat.shop.test/v1/me?x=1</span></div>
+      <div class="menu" id="m-route">
+        <div class="mi g-create">New route</div><div class="mi g-create">Duplicate</div>
+        <div class="sep"></div>
+        <div class="mi">Edit <kbd>Enter</kbd></div><div class="mi">Enable / Disable <kbd>Space</kbd></div>
+        <div class="mi">Move up <kbd>Alt+↑</kbd></div><div class="mi">Move down <kbd>Alt+↓</kbd></div>
+        <div class="sep"></div>
+        <div class="mi g-copy">Copy target URL <kbd>Ctrl+C</kbd></div>
+        <div class="sep"></div><div class="mi g-del">Delete <kbd>Del</kbd></div>
+      </div>
+    </div>
+
+    <!-- OFFLINE -->
+    <div class="view" id="v-offline">
+      <div class="toolbar">
+        <label class="field">Mode <span class="seg" id="seg"><span>Off</span><span>Strict</span><span class="on">Hybrid</span><span>Record</span></span></label>
+        <label class="field">Collection <span class="btn dd" data-menu="m-coll">shop</span></label>
+        <div class="menu" id="m-coll" style="left:330px;top:118px">
+          <div class="mi radio on">shop</div><div class="mi radio">shop-v1.2</div>
+          <div class="sep"></div>
+          <div class="mi g-create">New collection…</div><div class="mi">Rename…</div>
+          <div class="mi">Snapshots…</div><div class="mi g-run">Compare with…</div>
+          <div class="mi g-copy">Export bundle…</div>
+          <div class="sep"></div><div class="mi g-del">Delete “shop”…</div>
+        </div>
+        <span class="grow"></span>
+        <button class="btn dd" data-menu="m-imp">Import</button>
+        <div class="menu" id="m-imp" style="right:150px;top:118px">
+          <div class="mi g-create">From Proxy history…</div><div class="mi g-create">From HAR file…</div><div class="mi g-create">From bundle (.ctw.zip)…</div>
+        </div>
+        <button class="btn" title="Tools, record misses, ignored params" data-toast="Hộp thoại Options: Tools · Record misses · Ignored query params">⚙ Options</button>
+        <button class="btn success" id="goOff">Go offline</button>
+      </div>
+      <div style="padding:6px 10px;border-bottom:1px solid var(--line)"><input type="text" placeholder="Lọc theo host/path…" style="width:280px"></div>
+      <div class="tablewrap" data-ctx="m-ex">
+        <table class="grid">
+          <thead><tr><th>Method</th><th>Host</th><th>Path</th><th>Status</th><th>Type</th><th>Size</th><th>Served</th><th>Recorded</th></tr></thead>
+          <tbody>
+            <tr class="sel"><td>GET</td><td>shop.test</td><td>/static/app.js?v=12</td><td>200</td><td>application/javascript</td><td>182 KB</td><td>14</td><td>10:22:05</td></tr>
+            <tr><td>GET</td><td>api.shop.test</td><td>/v1/me</td><td>200</td><td>application/json</td><td>1.2 KB</td><td>9</td><td>10:22:06</td></tr>
+            <tr><td>POST</td><td>api.shop.test</td><td>/v1/cart</td><td>201</td><td>application/json</td><td>640 B</td><td>2</td><td>10:22:31</td></tr>
+            <tr><td>GET</td><td>cdn.shop.test</td><td>/img/logo.svg</td><td>200</td><td>image/svg+xml</td><td>4.1 KB</td><td>0</td><td>10:22:06</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="missing" id="missing"><header><b>Missing (3)</b><span class="muted">request chưa có bản ghi — chuột phải để copy hoặc import</span><span class="grow"></span>▾</header>
+        <div>GET https://api.shop.test:443/v1/orders?[redacted] ×4<br>GET https://shop.test:443/favicon.ico<br>POST https://api.shop.test:443/v1/track</div></div>
+      <div class="footer"><span>4 bản ghi · 3 đã được phục vụ</span><span class="bar"><i></i></span><span>118 / 512 MiB</span></div>
+      <div class="menu" id="m-ex">
+        <div class="mi g-run">Edit in IDE <kbd>Enter</kbd></div>
+        <div class="mi g-run">Compare with snapshot…</div>
+        <div class="mi">Open in Comparer</div>
+        <div class="sep"></div>
+        <div class="mi g-copy">Copy URL <kbd>Ctrl+C</kbd></div>
+        <div class="mi g-copy">Export selected…</div>
+        <div class="sep"></div>
+        <div class="mi g-del">Delete <kbd>Del</kbd></div>
+      </div>
+    </div>
+
+    <!-- SETTINGS -->
+    <div class="view settings" id="v-settings">
+      <div class="stack">
+        <div class="card"><h3>Library (Mock rules · Router profiles · Workspaces)</h3>
+          <div class="muted">Mang cấu hình sang project khác. Bản ghi offline đi riêng bằng bundle trong tab Offline.</div>
+          <div class="rowline"><button class="btn primary">Export library…</button><button class="btn">Import library…</button><button class="btn">Import mock JSON (cũ)…</button></div></div>
+        <div class="card"><h3>Storage</h3>
+          <div class="rowline"><span class="bar"><i></i></span><span>Offline: 118 / 512 MiB · 2 collection · 7 snapshot (tự dọn, giữ 10 auto mới nhất)</span></div></div>
+        <div class="card"><h3>Diagnostics</h3>
+          <div class="rowline"><span class="switch"><i></i>Debug diagnostics</span><button class="btn">Open activity log</button></div>
+          <div class="muted" style="margin-top:6px">Hit count, lỗi và quyết định gần nhất (chỉ trong phiên).</div></div>
+        <div class="card"><h3>Offline DNS</h3>
+          <div class="muted">Host đang được ghim tới 127.0.0.1 khi Go offline: <b>3</b>. “Back online” chỉ gỡ đúng các mục CTW đã thêm.</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2>Số lượng điều khiển luôn hiện trên màn hình</h2>
+<table class="cmp">
+  <tr><th>Khu vực</th><th>Hiện tại</th><th>Đề xuất</th><th>Đi đâu</th></tr>
+  <tr><td>Thanh Workspace</td><td class="num">5 nút + combo, chiếm 1 hàng</td><td class="num down">1 chip + 3 đèn trạng thái</td><td>Save/Update/Delete vào menu chip; Export/Import library sang Settings</td></tr>
+  <tr><td>Mock</td><td class="num">~12</td><td class="num down">3 (switch, + New rule, Save)</td><td>Duplicate/Enable/Move/Delete/Test vào chuột phải; Import/Export JSON, Debug sang Settings</td></tr>
+  <tr><td>Router</td><td class="num">15</td><td class="num down">4 (switch, Profile ▾, Tools ▾, Save) + New route</td><td>6 ô tick tool → 1 menu; New/Rename/Delete profile → menu Profile; Delete/Up/Down → chuột phải; Host header/strip/rewrite gập vào Advanced</td></tr>
+  <tr><td>Offline</td><td class="num">18</td><td class="num down">5 (Mode, Collection ▾, Import ▾, Options, Go offline)</td><td>Snapshots/Compare/Export/Rename/Delete → menu Collection; Edit in IDE/Delete/Copy → chuột phải; tools/record/ignored → Options; Go offline ↔ Back online là 1 nút đổi trạng thái</td></tr>
+</table>
+
+<h2>Những điểm cần bạn chốt</h2>
+<div class="grid2">
+  <div class="card"><h3>1. Chép bộ component của Corestra sang CTW?</h3>
+  Đề xuất: chép bản gọn của <code>RowActions</code>, <code>MenuGroup</code>, <code>EmptyHint</code>, <code>Toast</code>, <code>StyledButton</code>, <code>UiTheme</code>, <code>WrapLayout</code> (~700 dòng) vào package <code>changetheworld.ui</code>. Cùng tác giả nên không vướng giấy phép; hai repo vẫn độc lập.</div>
+  <div class="card"><h3>2. Workspace ở góc phải thanh tab</h3>
+  Đề xuất: chip <b>Workspace ▾</b> + 3 đèn trạng thái nằm cùng hàng với tab (không mất thêm hàng nào). Menu Burp “ChangeTheWorld” vẫn giữ để đổi nhanh.</div>
+  <div class="card"><h3>3. Tab Settings ở cuối</h3>
+  Đề xuất: gom Export/Import library, Import mock JSON cũ, Debug, dung lượng và DNS offline vào một tab, giống tab Project của Corestra.</div>
+  <div class="card"><h3>4. Form sửa: chỉ một nút Save</h3>
+  Đề xuất: Mock và Router dùng chung kiểu form chia mục <i>Match · Response/Send to · Advanced (gập)</i>, nút Save + Discard ở cuối, Ctrl+S để lưu. Router gộp scheme/host/port thành một ô <code>https://host:port</code>.</div>
+</div>
+<p class="muted" style="margin-top:16px">Ngoài phạm vi: không đổi logic xử lý traffic, lưu trữ hay định dạng dữ liệu — chỉ đổi cách bày nút và thao tác.</p>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),1600)}
+function closeMenus(){$$('.menu.open').forEach(m=>m.classList.remove('open'))}
+$$('.tab').forEach(t=>t.onclick=()=>{$$('.tab').forEach(x=>x.classList.remove('on'));t.classList.add('on');$$('.view').forEach(v=>v.classList.remove('on'));$('#v-'+t.dataset.v).classList.add('on');closeMenus()});
+document.addEventListener('click',e=>{const trg=e.target.closest('[data-menu]');if(trg){e.stopPropagation();const m=document.getElementById(trg.dataset.menu);const was=m.classList.contains('open');closeMenus();if(!was){if(m.id!=='m-ws'){const r=trg.getBoundingClientRect(),p=m.parentNode.getBoundingClientRect();m.style.left=(r.left-p.left)+'px';m.style.top=(r.bottom-p.top+2)+'px';m.style.right='auto'}m.classList.add('open')}return}
+  const mi=e.target.closest('.mi');if(mi){if(mi.dataset.ws){$$('#m-ws .mi.radio').forEach(x=>x.classList.remove('on'));mi.classList.add('on');$('#wsname').textContent=mi.dataset.ws;toast('Đã chuyển sang workspace '+mi.dataset.ws)}else if(mi.classList.contains('radio')){mi.parentNode.querySelectorAll('.radio').forEach(x=>x.classList.remove('on'));mi.classList.add('on');toast('Đã chọn '+mi.textContent)}else toast(mi.dataset.toast||mi.textContent.replace(/\s*(Enter|Space|Del|Ctrl\+C|Alt\+.)$/,'')+' — (mockup)');closeMenus();return}
+  closeMenus()});
+$$('[data-ctx]').forEach(area=>area.addEventListener('contextmenu',e=>{e.preventDefault();closeMenus();const row=e.target.closest('.row,tr');if(row&&row.parentNode){row.parentNode.querySelectorAll('.sel').forEach(x=>x.classList.remove('sel'));if(!row.closest('thead'))row.classList.add('sel')}const m=document.getElementById(area.dataset.ctx),p=m.parentNode.getBoundingClientRect();m.style.left=(e.clientX-p.left)+'px';m.style.top=(e.clientY-p.top)+'px';m.classList.add('open')}));
+$$('.row,tbody tr').forEach(r=>r.addEventListener('click',e=>{if(e.target.tagName==='INPUT')return;r.parentNode.querySelectorAll('.sel').forEach(x=>x.classList.remove('sel'));r.classList.add('sel')}));
+$$('.sect>header').forEach(h=>h.onclick=()=>h.parentNode.classList.toggle('collapsed'));
+$$('[data-toast]').forEach(b=>{if(!b.classList.contains('mi'))b.addEventListener('click',()=>toast(b.dataset.toast))});
+$$('.switch').forEach(s=>s.onclick=()=>{s.classList.toggle('on');const p=s.dataset.pill&&document.getElementById(s.dataset.pill);if(p){const on=s.classList.contains('on');p.className='pill '+(on?'ok':'off');p.textContent=s.dataset.label+(on?(s.dataset.label==='Route'?' uat':' on'):' off')}});
+$$('#seg span').forEach(s=>s.onclick=()=>{$$('#seg span').forEach(x=>x.classList.remove('on'));s.classList.add('on');const p=$('#p-off');p.textContent=s.textContent==='Off'?'Offline off':'Offline '+s.textContent+' · shop';p.className='pill '+(s.textContent==='Off'?'off':'warn')});
+$('#goOff').onclick=function(){const off=this.textContent==='Go offline';this.textContent=off?'Back online':'Go offline';this.className='btn '+(off?'danger':'success');$$('#seg span').forEach(x=>x.classList.toggle('on',x.textContent===(off?'Strict':'Hybrid')));$('#p-off').textContent='Offline '+(off?'Strict':'Hybrid')+' · shop';toast(off?'Strict + ghim 3 host vào hostname overrides':'Hybrid + gỡ 3 override CTW đã thêm')};
+$('#missing>header').onclick=()=>$('#missing').classList.toggle('open');
+</script>
+</body>
+</html>
