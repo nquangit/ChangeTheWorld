@@ -142,7 +142,7 @@ final class CollectionsPanel extends JPanel {
     return store;
   }
 
-  private void loadSettings() {
+  void loadSettings() {
     loading = true;
     try {
       Replayer.Config c = replayer.config();

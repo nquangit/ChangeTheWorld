@@ -35,6 +35,9 @@ public final class Workspace implements AutoCloseable {
   private final Object activationLock = new Object();
   private volatile MainPanel panel;
   private volatile CollectionsPanel collections;
+  private volatile RouterPanel routes;
+  private volatile WorkspaceBar bar;
+  private volatile Profiles.Library profiles = Profiles.Library.empty();
 
   public Workspace(MontoyaApi api) {
     this(api, api.scope()::isInScope);
@@ -102,6 +105,12 @@ public final class Workspace implements AutoCloseable {
             }
           if (store != null)
             try {
+              profiles = store.loadProfiles();
+            } catch (RuntimeException e) {
+              diagnostics.message("Saved workspaces could not be loaded.", true);
+            }
+          if (store != null)
+            try {
               replayer.update(store.loadReplay());
             } catch (RuntimeException e) {
               diagnostics.message(
@@ -112,13 +121,17 @@ public final class Workspace implements AutoCloseable {
                 panel = new MainPanel(this);
                 var tabs = new javax.swing.JTabbedPane();
                 tabs.addTab("Mock", panel);
-                RouterPanel routes = new RouterPanel(this);
+                routes = new RouterPanel(this);
                 tabs.addTab("Router", routes);
                 collections = new CollectionsPanel(this);
                 tabs.addTab("Offline", collections);
-                api.userInterface().applyThemeToComponent(tabs);
+                bar = new WorkspaceBar(this);
+                var root = new javax.swing.JPanel(new java.awt.BorderLayout());
+                root.add(bar, java.awt.BorderLayout.NORTH);
+                root.add(tabs, java.awt.BorderLayout.CENTER);
+                api.userInterface().applyThemeToComponent(root);
                 panel.applyEditorTheme();
-                api.userInterface().registerSuiteTab("ChangeTheWorld", tabs);
+                api.userInterface().registerSuiteTab("ChangeTheWorld", root);
                 api.userInterface().registerContextMenuItemsProvider(new TrafficMenu(this, panel, routes, collections));
               });
         });
@@ -150,6 +163,61 @@ public final class Workspace implements AutoCloseable {
                     + config.enabled(),
                 false);
         });
+  }
+
+  public Profiles.Library profiles() {
+    return profiles;
+  }
+
+  /** Saves the workspace list in the project off the EDT. */
+  public void saveProfiles(Profiles.Library library) {
+    profiles = library;
+    background(
+        () -> {
+          if (store != null)
+            try {
+              store.saveProfiles(library);
+            } catch (RuntimeException e) {
+              diagnostics.message("Workspace save failed; kept for this session.", true);
+            }
+        });
+  }
+
+  /** One-click switch: every module takes its setting from the profile. EDT. */
+  public void activate(Profiles.Profile profile, Runnable onEdtDone) {
+    Configuration mock = engine.configuration();
+    if (mock.enabled() != profile.mock())
+      apply(
+          () -> new Configuration(
+              Configuration.SCHEMA_VERSION, profile.mock(), mock.debug(), mock.rules()),
+          applied -> {
+            if (panel != null) panel.externalChange(applied);
+          },
+          error -> diagnostics.message("Workspace mock switch failed: " + error, true));
+    updateRouter(profile.applyTo(router.config()));
+    if (routes != null) routes.reload();
+    saveProfiles(profiles.activate(profile.name()));
+    updateReplay(
+        profile.applyTo(replayer.config()),
+        () -> {
+          if (collections != null) collections.loadSettings();
+          onEdtDone.run();
+        });
+    diagnostics.message("Workspace " + profile.name() + ": " + profile.summary(), false);
+  }
+
+  /** Replaces mock rules, router settings and workspaces from a library file. EDT. */
+  public void importLibrary(Profiles.Export library, Runnable onEdtDone) {
+    apply(
+        library::mock,
+        applied -> {
+          if (panel != null) panel.externalChange(applied);
+        },
+        error -> diagnostics.message("Library mock rules rejected: " + error, true));
+    updateRouter(library.router());
+    if (routes != null) routes.reload();
+    saveProfiles(library.workspaces());
+    onEdt(onEdtDone);
   }
 
   /** Activates a router configuration now and saves it in the project off the EDT. */
@@ -319,6 +387,7 @@ public final class Workspace implements AutoCloseable {
         () -> {
           if (panel != null) panel.close();
           if (collections != null) collections.close();
+          if (bar != null) bar.close();
         });
   }
 }

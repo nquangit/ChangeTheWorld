@@ -40,6 +40,10 @@ This deliberately replaces the v0.1.x ProxyRequestHandler/ProxyResponseHandler r
 
 Snapshots are hidden children linked to the collection's stable id. They copy only exchange metadata and add references to shared blobs. Automatic snapshots taken before delete, import or restore are pruned to the newest 10 per collection. `ReplayEdits` exports a decoded body to `~/ChangeTheWorld/edits`, and the Offline tab's 1-second timer polls modification times on the background worker. A changed file becomes a new raw response: the original head minus `Content-Encoding`, `Transfer-Encoding` and `Content-Length`, plus a fresh length. It is stored through `replaceResponse`. Record mode returns `Fetch(true)` for known origins and for URLs in Target scope. Bundles (`ReplayBundle`) are zip files with `manifest.json` plus `responses/<sha256>`, with every limit checked on import.
 
+## Workspaces
+
+`Profiles.Profile` captures `Configuration.enabled`, the router's enabled flag, active profile and tools, and the replayer's mode, collection and tools. `Workspace.activate` publishes a new mock configuration only when the enabled flag changes (through the existing background `apply`), updates the router snapshot, and rebuilds the replay index on the worker. Each module keeps its own immutable snapshot, so a request already in flight is unaffected. `WorkspaceBar` sits above the module tabs. It refreshes its status line every second (the timer stops on unload) and registers a `ChangeTheWorld` JMenu in Burp's menu bar, which it deregisters on rebuild and on unload. Library import parses the mock, router and workspaces parts with their own validators before anything is applied.
+
 ## Complete response generation
 
 Immediate Inline/File uses configured status (default 200), configured headers and Content-Type override. Default media types are text/plain UTF-8 for Inline and application/octet-stream for File. Raw HTTP uses its full configured message. No upstream status/header lookup occurs and no captured cookies/security headers are implicitly replayed. Users configure CORS/CSP or other desired headers explicitly, or use Raw HTTP.

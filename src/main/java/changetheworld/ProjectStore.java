@@ -8,6 +8,16 @@ public final class ProjectStore {
   private static final String ROUTER_KEY = "changetheworld.router.v1";
   private static final String REPLAY_KEY = "changetheworld.replay.v1.config";
   private static final String DNS_KEY = "changetheworld.offline-dns.v1";
+  private static final String PROFILES_KEY = "changetheworld.workspaces.v1";
+
+  public Profiles.Library loadProfiles() {
+    String json = data.getString(PROFILES_KEY);
+    return json == null ? Profiles.Library.empty() : Profiles.Library.fromJson(json);
+  }
+
+  public void saveProfiles(Profiles.Library library) {
+    data.setString(PROFILES_KEY, library.toJson());
+  }
   private final PersistedObject data;
 
   public ProjectStore(PersistedObject data) {

@@ -614,6 +614,15 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     activityToggle.setText("Activity (" + events.size() + ")");
   }
 
+  /** Reflects a configuration activated elsewhere (workspace switch, library import). EDT. */
+  void externalChange(Configuration applied) {
+    global.setSelected(applied.enabled());
+    debug.setSelected(applied.debug());
+    displayedRules = applied.rules();
+    model.fireTableDataChanged();
+    updateRuleCount();
+  }
+
   private void updateRuleCount() {
     ruleCount.setText("Override rules · " + displayedRules.size());
   }

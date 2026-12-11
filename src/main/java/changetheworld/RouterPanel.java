@@ -155,6 +155,11 @@ final class RouterPanel extends JPanel {
     return b;
   }
 
+  /** Shows the router's active configuration after an outside change. EDT. */
+  void reload() {
+    load(work.router.config());
+  }
+
   private void load(Router.Config config) {
     loading = true;
     try {

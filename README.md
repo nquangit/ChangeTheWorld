@@ -100,6 +100,22 @@ Matching uses method + scheme + host + port + path + query. Query parameter orde
 
 Storage is capped at 512 MiB per project; when full, new recordings are refused (shown in the status line and diagnostics) and existing ones keep working. Deleting recordings or collections frees their space automatically.
 
+## Workspaces — switch environment and scenario in one step
+
+The bar at the top of the ChangeTheWorld tab saves the current combination of settings as a named **workspace**:
+- mock on or off;
+- the active router profile and its tools;
+- the offline mode, collection and tools.
+
+Pick a workspace in the bar, or in Burp's top menu **ChangeTheWorld**, to switch every module at once. The next request uses the new settings; requests already in flight keep their decision. The right side of the bar always shows the live state, for example `Mock on · Route uat (Proxy, Repeater) · Offline Hybrid: shop`.
+
+- **Save as…** saves the current settings under a name.
+- **Update** overwrites the selected workspace with the current settings.
+- **Delete** removes only the combination; rules, routes and recordings stay.
+- **Export library…** / **Import library…** move mock rules, router profiles and workspaces between projects as one JSON file. Recordings travel separately as `.ctw.zip` bundles from the Offline tab. Import checks every part before replacing anything, and keeps existing recordings.
+
+Everything is stored in the Burp project; nothing goes to global preferences.
+
 ## Editing workspace
 
 **Response** is the default tab and gives most of the window to the editor. **Match & options** contains host/path/port/method, query and cache settings. Rule name and a scope summary stay visible above the tabs. The rule sidebar can be resized or hidden with **Rules**. Activity is collapsed by default; open it with **Activity**. **Focus editor** hides both side panels and restores your visibility choices when turned off. **Ctrl+S / Cmd+S** saves the rule.
