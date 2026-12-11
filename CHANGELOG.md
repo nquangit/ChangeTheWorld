@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 — 2026-12-11
 
 - Cleaner UI following Corestra's conventions:
   - Row actions moved to right-click menus with shortcuts.
