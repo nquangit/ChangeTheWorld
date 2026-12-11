@@ -76,6 +76,22 @@ The **Router** tab sends matching requests to another scheme, host, port or path
 
 Notes: the original host must resolve (Burp resolves DNS before extensions see the request; add a hostname override if needed). `text/event-stream` responses are not passed to extensions, so they are routed but not rewritten.
 
+## Offline — record and replay an application
+
+The **Offline** tab keeps collections of recorded responses inside the Burp project and serves them without contacting the server.
+
+1. **Fill a collection**: *Import from Proxy history…* (filter by host), *Import HAR…*, or right-click requests → **ChangeTheWorld → Add to offline collection**. Responses are stored exactly as the server sent them, compressed, and each distinct body is stored once. Repeating a URL keeps the newest response.
+2. **Pick a mode**:
+   - **Strict**: recorded requests are served locally. Anything else on a recorded host gets a local `504` (marked `X-CTW-Offline: miss`) and appears in the *Missing* list. It never goes to the network.
+   - **Hybrid**: recorded requests are served locally. Misses go to the server and, with *Record misses* on, their responses are added to the collection.
+   - **Off**.
+   Only hosts present in the collection are affected; other traffic passes through untouched.
+3. **Go offline** switches to Strict and pins every recorded host to `127.0.0.1` in Burp's hostname resolution overrides. Burp resolves DNS before extensions see a request, so this makes recorded hosts work with no network at all. **Back online** switches to Hybrid and removes only the overrides CTW added.
+
+Matching uses method + scheme + host + port + path + query. Query parameter order is ignored, and the *Ignored query params* list (cache busters like `_`, `ts`, `cb`) is dropped. Several recordings of the same POST are told apart by request body; otherwise the newest wins. HEAD is answered from the GET recording. Upstream-mode mock rules still apply on top of a replayed response, so a recorded app can be tweaked without editing the recording. Replayed items get a `CTW replay <collection> #<id>` note in Proxy history.
+
+Storage is capped at 512 MiB per project; when full, new recordings are refused (shown in the status line and diagnostics) and existing ones keep working. Deleting recordings or collections frees their space automatically.
+
 ## Editing workspace
 
 **Response** is the default tab and gives most of the window to the editor. **Match & options** contains host/path/port/method, query and cache settings. Rule name and a scope summary stay visible above the tabs. The rule sidebar can be resized or hidden with **Rules**. Activity is collapsed by default; open it with **Activity**. **Focus editor** hides both side panels and restores your visibility choices when turned off. **Ctrl+S / Cmd+S** saves the rule.

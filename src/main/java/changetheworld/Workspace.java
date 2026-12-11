@@ -13,6 +13,8 @@ public final class Workspace implements AutoCloseable {
   public final MontoyaApi api;
   public final RuleEngine engine;
   public final Router router;
+  public final Replayer replayer;
+  static final long REPLAY_QUOTA = 512L * 1024 * 1024;
   public final Diagnostics diagnostics;
   private final ProjectStore store;
   private final ThreadPoolExecutor io =
@@ -32,6 +34,7 @@ public final class Workspace implements AutoCloseable {
   private final AtomicBoolean routerSaveRequested = new AtomicBoolean();
   private final Object activationLock = new Object();
   private volatile MainPanel panel;
+  private volatile CollectionsPanel collections;
 
   public Workspace(MontoyaApi api) {
     this(api, api.scope()::isInScope);
@@ -54,6 +57,18 @@ public final class Workspace implements AutoCloseable {
           "Project persistence unavailable; session only. Export JSON before unloading.", true);
     }
     store = candidate;
+    ReplayStore replayStore = null;
+    if (store != null)
+      try {
+        replayStore = new ReplayStore(api.persistence().extensionData(), REPLAY_QUOTA);
+      } catch (RuntimeException e) {
+        diagnostics.message("Offline collections could not be loaded; replay disabled.", true);
+      }
+    replayer = new Replayer(replayStore, this::background);
+  }
+
+  public ProjectStore store() {
+    return store;
   }
 
   public boolean isClosed() {
@@ -85,6 +100,13 @@ public final class Workspace implements AutoCloseable {
                       + " retained until an explicit save.",
                   true);
             }
+          if (store != null)
+            try {
+              replayer.update(store.loadReplay());
+            } catch (RuntimeException e) {
+              diagnostics.message(
+                  "Saved offline settings could not be loaded; replay is off.", true);
+            }
           onEdt(
               () -> {
                 panel = new MainPanel(this);
@@ -92,10 +114,12 @@ public final class Workspace implements AutoCloseable {
                 tabs.addTab("Mock", panel);
                 RouterPanel routes = new RouterPanel(this);
                 tabs.addTab("Router", routes);
+                collections = new CollectionsPanel(this);
+                tabs.addTab("Offline", collections);
                 api.userInterface().applyThemeToComponent(tabs);
                 panel.applyEditorTheme();
                 api.userInterface().registerSuiteTab("ChangeTheWorld", tabs);
-                api.userInterface().registerContextMenuItemsProvider(new TrafficMenu(this, panel, routes));
+                api.userInterface().registerContextMenuItemsProvider(new TrafficMenu(this, panel, routes, collections));
               });
         });
   }
@@ -144,6 +168,21 @@ public final class Workspace implements AutoCloseable {
               diagnostics.message(
                   "Router save failed; routes remain active in memory for this session.", true);
             }
+        });
+  }
+
+  /** Activates offline settings (index rebuilt off the EDT) and saves them in the project. */
+  public void updateReplay(Replayer.Config config, Runnable onEdtDone) {
+    background(
+        () -> {
+          replayer.update(config);
+          if (store != null)
+            try {
+              store.saveReplay(config);
+            } catch (RuntimeException e) {
+              diagnostics.message("Offline settings save failed; active for this session.", true);
+            }
+          onEdt(onEdtDone);
         });
   }
 
@@ -248,6 +287,12 @@ public final class Workspace implements AutoCloseable {
           new Configuration(
               Configuration.SCHEMA_VERSION, false, false, java.util.List.of()));
     }
+    try {
+      replayer.update(replayer.config().with(Replay.Mode.OFF, replayer.config().collection(),
+          null, false, null));
+    } catch (RuntimeException ignored) {
+      // Unloading must not fail because the index could not be rebuilt.
+    }
     io.getQueue().clear();
     // Flush the latest explicit save instead of losing queued settings during a reload.
     if ((saveRequested.get() || routerSaveRequested.get()) && store != null)
@@ -273,6 +318,7 @@ public final class Workspace implements AutoCloseable {
     SwingUtilities.invokeLater(
         () -> {
           if (panel != null) panel.close();
+          if (collections != null) collections.close();
         });
   }
 }

@@ -6,6 +6,8 @@ import burp.api.montoya.persistence.PersistedObject;
 public final class ProjectStore {
   private static final String KEY = "changetheworld.config.v1";
   private static final String ROUTER_KEY = "changetheworld.router.v1";
+  private static final String REPLAY_KEY = "changetheworld.replay.v1.config";
+  private static final String DNS_KEY = "changetheworld.offline-dns.v1";
   private final PersistedObject data;
 
   public ProjectStore(PersistedObject data) {
@@ -28,5 +30,25 @@ public final class ProjectStore {
 
   public void saveRouter(Router.Config config) {
     data.setString(ROUTER_KEY, config.toJson());
+  }
+
+  public Replayer.Config loadReplay() {
+    String json = data.getString(REPLAY_KEY);
+    return json == null ? Replayer.Config.empty() : Replayer.Config.fromJson(json);
+  }
+
+  public void saveReplay(Replayer.Config config) {
+    data.setString(REPLAY_KEY, config.toJson());
+  }
+
+  /** Hosts CTW pinned in Burp's hostname overrides, so Back online removes only those. */
+  public java.util.List<String> pinnedHosts() {
+    String value = data.getString(DNS_KEY);
+    return value == null || value.isBlank() ? java.util.List.of() : java.util.List.of(value.split("\n"));
+  }
+
+  public void setPinnedHosts(java.util.Collection<String> hosts) {
+    if (hosts.isEmpty()) data.deleteString(DNS_KEY);
+    else data.setString(DNS_KEY, String.join("\n", hosts));
   }
 }

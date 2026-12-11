@@ -15,15 +15,21 @@ public final class TrafficMenu implements ContextMenuItemsProvider {
   private final Workspace work;
   private final MainPanel panel;
   private final RouterPanel router;
+  private final CollectionsPanel offline;
 
   public TrafficMenu(Workspace work, MainPanel panel) {
     this(work, panel, null);
   }
 
   TrafficMenu(Workspace work, MainPanel panel, RouterPanel router) {
+    this(work, panel, router, null);
+  }
+
+  TrafficMenu(Workspace work, MainPanel panel, RouterPanel router, CollectionsPanel offline) {
     this.work = work;
     this.panel = panel;
     this.router = router;
+    this.offline = offline;
   }
 
   @Override
@@ -50,6 +56,16 @@ public final class TrafficMenu implements ContextMenuItemsProvider {
     JMenuItem test = new JMenuItem("Test rules against this request");
     test.addActionListener(e -> panel.testRequest(selected.request()));
     menu.add(test);
+    if (offline != null) {
+      menu.addSeparator();
+      List<HttpRequestResponse> items =
+          event.selectedRequestResponses().isEmpty()
+              ? List.of(selected)
+              : List.copyOf(event.selectedRequestResponses());
+      JMenuItem add = new JMenuItem("Add to offline collection (" + items.size() + ")");
+      add.addActionListener(e -> offline.add(items, "menu"));
+      menu.add(add);
+    }
     if (router != null) {
       menu.addSeparator();
       JMenuItem route = new JMenuItem("Route this host to…");

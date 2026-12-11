@@ -1,6 +1,7 @@
 package changetheworld;
 
 import burp.api.montoya.core.Annotations;
+import burp.api.montoya.core.ByteArray;
 import burp.api.montoya.core.ToolType;
 import burp.api.montoya.http.handler.*;
 import burp.api.montoya.http.message.requests.HttpRequest;
@@ -13,6 +14,7 @@ import java.util.concurrent.Semaphore;
 public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
   private final RuleEngine engine;
   private final Router router;
+  private final Replayer replayer;
   private final Diagnostics diagnostics;
   private final PendingOverrides pending = new PendingOverrides();
   private final Semaphore processing;
@@ -32,8 +34,23 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
 
   OverrideHttpHandler(
       RuleEngine engine, Router router, Diagnostics diagnostics, Semaphore processing) {
+    this(engine, router, null, diagnostics, processing);
+  }
+
+  public OverrideHttpHandler(
+      RuleEngine engine, Router router, Replayer replayer, Diagnostics diagnostics) {
+    this(engine, router, replayer, diagnostics, new Semaphore(4));
+  }
+
+  OverrideHttpHandler(
+      RuleEngine engine,
+      Router router,
+      Replayer replayer,
+      Diagnostics diagnostics,
+      Semaphore processing) {
     this.engine = engine;
     this.router = router;
+    this.replayer = replayer;
     this.diagnostics = diagnostics;
     this.processing = processing;
   }
@@ -47,8 +64,9 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
   }
 
   /**
-   * Pipeline, decided once here: Mock (Proxy only; immediate wins outright) then Router (tools in
-   * its scope). Upstream mock and route both keep a pending decision for the response stage.
+   * Pipeline, decided once here: Mock (Proxy only; immediate wins outright), Replay (a hit is
+   * served locally with any upstream mock applied on top; a Strict miss is answered locally), then
+   * Router. Upstream mock, route rewrite and Hybrid recording keep a pending decision.
    */
   @Override
   public RequestToBeSentAction handleHttpRequestToBeSent(HttpRequestToBeSent original) {
@@ -67,13 +85,31 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     }
     if (rule != null && rule.executionMode() == Rule.ExecutionMode.IMMEDIATE)
       return immediate(original, rule, request);
+    Replayer.Decision replay = null;
+    if (replayer != null)
+      try {
+        replay =
+            replayer.decide(
+                request, original.toolSource().toolType(), () -> original.body().getBytes());
+      } catch (Exception e) {
+        diagnostics.message("Replay lookup failed (" + e.getClass().getSimpleName() + ")", true);
+      }
+    if (replay instanceof Replayer.Hit hit) return replay(original, hit, rule, request);
+    if (replay instanceof Replayer.Blocked) return offline(original, request, "CTW offline miss");
+    byte[] recordBody = null;
+    if (replay instanceof Replayer.Fetch fetch && fetch.record())
+      try {
+        recordBody = original.body().getBytes();
+      } catch (Exception e) {
+        diagnostics.message("Request body unavailable; response not recorded", true);
+      }
     Router.Applied route = null;
     try {
       route = router.resolve(input, original.toolSource().toolType());
     } catch (Exception e) {
       diagnostics.message("Route matching failed (" + e.getClass().getSimpleName() + ")", true);
     }
-    if (rule == null && route == null)
+    if (rule == null && route == null && recordBody == null)
       return RequestToBeSentAction.continueWith(original, original.annotations());
 
     HttpRequest result = original;
@@ -90,8 +126,9 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
         result = original;
         route = null;
       }
-    boolean needsResponse = rule != null || (route != null && route.route().rewriteResponse());
-    if (needsResponse && !pending.put(original.messageId(), rule, request, route)) {
+    boolean needsResponse =
+        rule != null || recordBody != null || (route != null && route.route().rewriteResponse());
+    if (needsResponse && !pending.put(original.messageId(), rule, request, route, recordBody)) {
       if (rule != null)
         diagnostics.record(
             rule, request, false, "Pending response capacity reached; upstream override skipped");
@@ -106,6 +143,50 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
       diagnostics.message(
           "Request cache preparation failed (" + e.getClass().getSimpleName() + ")", true);
       return RequestToBeSentAction.continueWith(result, notes);
+    }
+  }
+
+  /** Serves a recording without contacting upstream; an upstream mock rule overlays it. */
+  private RequestToBeSentAction replay(
+      HttpRequestToBeSent original, Replayer.Hit hit, Rule rule, Rule.Request request) {
+    Annotations notes =
+        note(
+            original.annotations(),
+            "CTW replay " + replayer.config().collection() + " #"
+                + hit.exchange().id().substring(0, Math.min(8, hit.exchange().id().length())));
+    HttpResponse response;
+    try {
+      response =
+          HttpResponse.httpResponse(ByteArray.byteArray(Replayer.normalize(hit.raw())))
+              .withHttpVersion("HTTP/2".equals(original.httpVersion()) ? "HTTP/2" : "HTTP/1.1");
+    } catch (Exception | LinkageError e) {
+      diagnostics.message(
+          "Recorded response unusable (" + e.getClass().getSimpleName() + "); answered locally",
+          true);
+      return offline(original, request, "CTW replay failed");
+    }
+    if (rule != null)
+      try {
+        response = ResponseOverrides.replace(response, rule, request);
+        notes = note(notes, "CTW mock " + rule.name());
+        diagnostics.record(rule, request, true, null);
+      } catch (Exception e) {
+        diagnostics.record(
+            rule, request, false, "Mock over replay failed (" + e.getClass().getSimpleName() + ")");
+      }
+    return RequestToBeSentAction.spoof(response, notes);
+  }
+
+  /** Local 504 for offline misses: the request must never fall back to the network. */
+  private RequestToBeSentAction offline(
+      HttpRequestToBeSent original, Rule.Request request, String noteText) {
+    try {
+      return RequestToBeSentAction.spoof(
+          ResponseOverrides.nativeResponse(
+              Replayer.blocked(request.method(), request.safeUrl()), original.httpVersion()),
+          note(original.annotations(), noteText));
+    } catch (Exception | LinkageError e) {
+      return RequestToBeSentAction.drop(original.annotations());
     }
   }
 
@@ -173,6 +254,14 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     // Immediate, unmatched, expired and duplicate callbacks have no pending decision.
     if (decision == null)
       return ResponseReceivedAction.continueWith(original, original.annotations());
+    if (decision.recordBody() != null && replayer != null && recordable(original.statusCode()))
+      try {
+        replayer.record(
+            decision.request(), decision.recordBody(), original.toByteArray().getBytes(),
+            diagnostics);
+      } catch (Exception e) {
+        diagnostics.message("Recording failed (" + e.getClass().getSimpleName() + ")", true);
+      }
     HttpResponse base = original;
     if (decision.route() != null)
       try {
@@ -200,6 +289,11 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     } finally {
       if (acquired) processing.release();
     }
+  }
+
+  /** Partial, revalidation and informational answers are not useful recordings. */
+  private static boolean recordable(int status) {
+    return status >= 200 && status != 206 && status != 304;
   }
 
   @Override

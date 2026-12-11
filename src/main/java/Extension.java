@@ -17,7 +17,8 @@ public class Extension implements BurpExtension {
       return;
     }
     Workspace workspace = new Workspace(api, api.scope()::isInScope);
-    OverrideHttpHandler handler = new OverrideHttpHandler(workspace.engine, workspace.router, workspace.diagnostics);
+    OverrideHttpHandler handler = new OverrideHttpHandler(
+            workspace.engine, workspace.router, workspace.replayer, workspace.diagnostics);
     api.extension()
         .registerUnloadingHandler(
             () -> {

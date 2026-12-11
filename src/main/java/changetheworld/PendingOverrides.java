@@ -5,9 +5,14 @@ import java.util.function.LongSupplier;
 
 /** Bounded, expiring request-time decisions. No response callback ever re-matches new rules. */
 final class PendingOverrides {
-  /** {@code rule} or {@code route} may be null, never both. */
+  /** Any of {@code rule}, {@code route} and {@code recordBody} (non-null = record) may be null. */
   record Decision(
-      Rule rule, Rule.Request request, Router.Applied route, long expires, long weight) {}
+      Rule rule,
+      Rule.Request request,
+      Router.Applied route,
+      byte[] recordBody,
+      long expires,
+      long weight) {}
 
   private final LinkedHashMap<Integer, Decision> entries = new LinkedHashMap<>();
   private final int capacity;
@@ -47,6 +52,11 @@ final class PendingOverrides {
   }
 
   synchronized boolean put(int id, Rule rule, Rule.Request request, Router.Applied route) {
+    return put(id, rule, request, route, null);
+  }
+
+  synchronized boolean put(
+      int id, Rule rule, Rule.Request request, Router.Applied route, byte[] recordBody) {
     expire();
     long weight =
         1024L
@@ -57,10 +67,11 @@ final class PendingOverrides {
                             + rule.responseHeaders().length()
                             + rule.file().length()
                             + rule.path().length())
-                    + request.path().length());
+                    + request.path().length())
+            + (recordBody == null ? 0 : recordBody.length);
     if (entries.containsKey(id) || entries.size() >= capacity || used + weight > budget)
       return false;
-    entries.put(id, new Decision(rule, request, route, clock.getAsLong() + ttl, weight));
+    entries.put(id, new Decision(rule, request, route, recordBody, clock.getAsLong() + ttl, weight));
     used += weight;
     return true;
   }

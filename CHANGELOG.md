@@ -4,6 +4,7 @@
 
 - Router tab: route profiles that re-target requests (scheme, host, port, path prefix, Host header, optional auth strip) through Burp's HTTP stack, with Location/Set-Cookie mapped back on responses, a URL tester and a "Route this host to…" menu item.
 - Per-tool router scope (Proxy by default; Repeater, Intruder, Scanner, Extensions and Target optional). Mock rules remain Proxy-only.
+- Offline tab: project-stored collections of recorded responses (deduplicated, compressed, 512 MiB quota) filled from Proxy history, HAR files or the context menu; Strict and Hybrid replay with a Missing list, Hybrid recording of misses, ignored query parameters, mock overlay on replayed responses, and Go offline/Back online that pins recorded hosts in Burp's hostname overrides.
 - Mock and route decisions add a note to the item's annotations in Proxy history.
 
 ## 0.3.0 — 2026-12-10
