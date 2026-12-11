@@ -94,9 +94,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       };
   private final JButton saveButton = new JButton("Save"),
       discardButton = new JButton("Discard"),
-      addButton = new JButton("Add"),
-      ruleActions = new JButton("Actions ▾"),
-      options = new JButton("Options ▾");
+      addButton = changetheworld.ui.StyledButton.primary("+ New rule");
   private final JButton testButton = new JButton("Test");
   private final JPanel sidebar;
   private final JSplitPane masterSplit, verticalSplit;
@@ -151,26 +149,16 @@ public final class MainPanel extends JPanel implements AutoCloseable {
 
     JPanel top = new JPanel(new BorderLayout(12, 0));
     JPanel identity = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-    JLabel title = new JLabel("ChangeTheWorld");
-    title.setFont(title.getFont().deriveFont(Font.BOLD, 16f));
-    identity.add(title);
     identity.add(global);
     top.add(identity, BorderLayout.WEST);
     JPanel tools = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
     tools.add(rulesToggle);
     tools.add(activityToggle);
     tools.add(focusToggle);
-    options.setName("rules.options");
-    options.addActionListener(
-        e -> {
-          JPopupMenu menu = new JPopupMenu();
-          menuItem(menu, "Import JSON…", this::importJson);
-          menuItem(menu, "Export JSON…", this::exportJson);
-          menu.addSeparator();
-          menu.add(debug);
-          menu.show(options, 0, options.getHeight());
-        });
-    tools.add(options);
+    addButton.setName("rules.add");
+    addButton.setToolTipText("New rule (Ctrl+N). Right-click a rule for more actions.");
+    addButton.addActionListener(e -> newDraft(defaultRule()));
+    tools.add(addButton);
     top.add(tools, BorderLayout.EAST);
     add(top, BorderLayout.NORTH);
     global.addActionListener(e -> replaceRules(config().rules(), () -> {}));
@@ -182,33 +170,22 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     JPanel listHeader = new JPanel(new BorderLayout());
     ruleCount.setFont(ruleCount.getFont().deriveFont(Font.BOLD));
     listHeader.add(ruleCount, BorderLayout.WEST);
-    JPanel listActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 3, 0));
-    addButton.setName("rules.add");
-    addButton.addActionListener(e -> newDraft(defaultRule()));
-    listActions.add(addButton);
-    ruleActions.setName("rules.actions");
-    ruleActions.addActionListener(
-        e -> {
-          JPopupMenu menu = new JPopupMenu();
-          menuItem(
-              menu,
-              "Edit match & options",
-              () -> {
-                if (selected() != null) detailTabs.setSelectedIndex(1);
-              });
-          menuItem(menu, "Duplicate", this::duplicate);
-          menuItem(menu, "Enable / Disable", this::toggle);
-          menu.addSeparator();
-          JMenuItem up = menuItem(menu, "Move up", () -> move(-1));
-          JMenuItem down = menuItem(menu, "Move down", () -> move(1));
-          up.setEnabled(filter.getText().isBlank());
-          down.setEnabled(filter.getText().isBlank());
-          menu.addSeparator();
-          menuItem(menu, "Delete…", this::delete);
-          menu.show(ruleActions, 0, ruleActions.getHeight());
-        });
-    listActions.add(ruleActions);
-    listHeader.add(listActions, BorderLayout.EAST);
+    // Row actions live in the table's right-click menu (Enter edits, Delete removes).
+    changetheworld.ui.RowActions.on(table)
+        .add("New rule", () -> newDraft(defaultRule()))
+        .edit("Edit match & options", () -> {
+          if (selected() != null) detailTabs.setSelectedIndex(1);
+        })
+        .item("Duplicate", this::duplicate)
+        .item("Enable / Disable", this::toggle)
+        .item("Move up", KeyStroke.getKeyStroke("alt UP"), () -> {
+          if (filter.getText().isBlank()) move(-1);
+        })
+        .item("Move down", KeyStroke.getKeyStroke("alt DOWN"), () -> {
+          if (filter.getText().isBlank()) move(1);
+        })
+        .remove("Delete…", this::delete)
+        .install();
     JPanel listTop = new JPanel(new BorderLayout(0, 5));
     listTop.add(listHeader, BorderLayout.NORTH);
     JPanel filterRow = new JPanel(new BorderLayout(6, 0));
@@ -568,7 +545,6 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     bind(this, WHEN_IN_FOCUSED_WINDOW, "control N", "new-rule", () -> newDraft(defaultRule()));
     bind(this, WHEN_IN_FOCUSED_WINDOW, "meta N", "new-rule", () -> newDraft(defaultRule()));
     bind(table, WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, "control D", "duplicate-rule", this::duplicate);
-    bind(table, WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, "DELETE", "delete-rule", this::delete);
   }
 
   private void bind(
@@ -847,8 +823,6 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     saveButton.setEnabled(!value);
     discardButton.setEnabled(!value);
     addButton.setEnabled(!value);
-    ruleActions.setEnabled(!value);
-    options.setEnabled(!value);
     global.setEnabled(!value);
     debug.setEnabled(!value);
     filter.setEnabled(!value);
@@ -1163,6 +1137,25 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     String selectedMethod = testMethod.getText(), selectedUrl = testUrl.getText();
     testButton.setEnabled(false);
     runTest(() -> urlInput(selectedMethod, selectedUrl), testButton);
+  }
+
+  /** Settings tab entry points (the Mock toolbar no longer carries them). */
+  void importRules() {
+    importJson();
+  }
+
+  void exportRules() {
+    exportJson();
+  }
+
+  boolean debugEnabled() {
+    return debug.isSelected();
+  }
+
+  void setDebug(boolean value) {
+    if (pending || debug.isSelected() == value) return;
+    debug.setSelected(value);
+    replaceRules(config().rules(), () -> {});
   }
 
   void testRequest(HttpRequest request) {

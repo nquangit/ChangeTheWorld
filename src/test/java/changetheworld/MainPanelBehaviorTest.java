@@ -44,7 +44,7 @@ class MainPanelBehaviorTest {
             document.set(editor.textArea().getDocument());
             ((JButton) named(fixture.panel, "rule.save")).doClick();
             assertFalse(named(fixture.panel, "rule.save").isEnabled());
-            assertFalse(named(fixture.panel, "rules.actions").isEnabled());
+            assertFalse(named(fixture.panel, "rules.add").isEnabled());
             assertEquals("Saving…", ((JLabel) named(fixture.panel, "rule.status")).getText());
             assertTrue(editor.textArea().isEditable(), "typing while save waits must remain possible");
           });
@@ -57,7 +57,7 @@ class MainPanelBehaviorTest {
             CodeEditor editor = descendant(fixture.panel, CodeEditor.class);
             assertSame(document.get(), editor.textArea().getDocument());
             assertTrue(named(fixture.panel, "rule.save").isEnabled());
-            assertTrue(named(fixture.panel, "rules.actions").isEnabled());
+            assertTrue(named(fixture.panel, "rules.add").isEnabled());
           });
     } finally {
       releaseWorker.countDown();
@@ -214,7 +214,7 @@ class MainPanelBehaviorTest {
                 table.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(duplicate));
             assertNotNull(
                 table
-                    .getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+                    .getInputMap(JComponent.WHEN_FOCUSED)
                     .get(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0)));
             assertNull(
                 fixture.panel.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(duplicate));

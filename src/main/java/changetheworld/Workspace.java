@@ -121,14 +121,21 @@ public final class Workspace implements AutoCloseable {
                 panel = new MainPanel(this);
                 var tabs = new javax.swing.JTabbedPane();
                 tabs.addTab("Mock", panel);
+                tabs.setToolTipTextAt(0, "Replace responses with inline text, a local file or a raw response.");
                 routes = new RouterPanel(this);
                 tabs.addTab("Router", routes);
+                tabs.setToolTipTextAt(1, "Send matching requests to another host, scheme, port or path.");
                 collections = new CollectionsPanel(this);
                 tabs.addTab("Offline", collections);
+                tabs.setToolTipTextAt(2, "Record responses and replay them without the server.");
                 bar = new WorkspaceBar(this);
-                var root = new javax.swing.JPanel(new java.awt.BorderLayout());
-                root.add(bar, java.awt.BorderLayout.NORTH);
-                root.add(tabs, java.awt.BorderLayout.CENTER);
+                SettingsPanel settings = new SettingsPanel(this, panel, bar::reload);
+                tabs.addTab("Settings", settings);
+                tabs.setToolTipTextAt(3, "Library import/export, storage, diagnostics and offline DNS.");
+                tabs.addChangeListener(e -> {
+                  if (tabs.getSelectedComponent() == settings) settings.refresh();
+                });
+                var root = tabRow(tabs, bar);
                 api.userInterface().applyThemeToComponent(root);
                 panel.applyEditorTheme();
                 api.userInterface().registerSuiteTab("ChangeTheWorld", root);
@@ -163,6 +170,27 @@ public final class Workspace implements AutoCloseable {
                     + config.enabled(),
                 false);
         });
+  }
+
+  /** Tabs with the workspace chip drawn at the right end of the tab row (no extra row). */
+  static javax.swing.JComponent tabRow(javax.swing.JTabbedPane tabs, javax.swing.JComponent chip) {
+    var root = new javax.swing.JLayeredPane() {
+      @Override public void doLayout() {
+        tabs.setBounds(0, 0, getWidth(), getHeight());
+        java.awt.Dimension size = chip.getPreferredSize();
+        int row = Math.max(size.height, tabs.getUI() == null ? size.height
+            : tabs.getBoundsAt(0) == null ? size.height : tabs.getBoundsAt(0).height);
+        chip.setBounds(Math.max(0, getWidth() - size.width - 6), Math.max(0, (row - size.height) / 2),
+            size.width, size.height);
+      }
+
+      @Override public java.awt.Dimension getPreferredSize() {
+        return tabs.getPreferredSize();
+      }
+    };
+    root.add(tabs, javax.swing.JLayeredPane.DEFAULT_LAYER);
+    root.add(chip, javax.swing.JLayeredPane.PALETTE_LAYER);
+    return root;
   }
 
   public Profiles.Library profiles() {
