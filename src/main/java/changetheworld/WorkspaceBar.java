@@ -1,40 +1,34 @@
 package changetheworld;
 
 import burp.api.montoya.core.Registration;
+import changetheworld.ui.MenuGroup;
+import changetheworld.ui.Toast;
+import changetheworld.ui.UiTheme;
 import java.awt.*;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
 import javax.swing.*;
 
-/** Top bar: workspace switcher, module status and library export/import; plus a Burp menu. EDT. */
+/**
+ * Workspace chip for the tab row: live module status pills plus a "Workspace ▾" menu (switch,
+ * save, update, delete), mirrored in Burp's menu bar. EDT only.
+ */
 final class WorkspaceBar extends JPanel {
-  private static final String NONE = "(no workspace)";
   private final Workspace work;
-  private final JComboBox<String> choice = new JComboBox<>();
-  private final JLabel state = new JLabel(" "), message = new JLabel(" ");
+  private final JLabel mock = pill(), route = pill(), offline = pill();
+  private final JButton chip = new JButton();
   private final javax.swing.Timer refresh;
   private Registration menu;
-  private boolean loading;
 
   WorkspaceBar(Workspace work) {
-    super(new BorderLayout(8, 0));
+    super(new FlowLayout(FlowLayout.RIGHT, 6, 0));
     this.work = work;
-    setBorder(BorderFactory.createEmptyBorder(6, 8, 0, 8));
-    JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-    left.add(new JLabel("Workspace"));
-    left.add(choice);
-    left.add(button("Save as…", this::saveAs));
-    left.add(button("Update", this::update));
-    left.add(button("Delete", this::delete));
-    left.add(button("Export library…", this::exportLibrary));
-    left.add(button("Import library…", this::importLibrary));
-    choice.setToolTipText("Switch mock, router and offline settings in one step");
-    choice.addActionListener(e -> {
-      if (!loading) switchTo((String) choice.getSelectedItem());
-    });
-    add(left, BorderLayout.WEST);
-    add(message, BorderLayout.CENTER);
-    add(state, BorderLayout.EAST);
+    setOpaque(false);
+    add(mock);
+    add(route);
+    add(offline);
+    chip.setFocusable(false);
+    chip.setToolTipText("Switch mock, router and offline settings in one step");
+    chip.addActionListener(e -> popup().show(chip, 0, chip.getHeight()));
+    add(chip);
     refresh = new javax.swing.Timer(1000, e -> showState());
     refresh.start();
     reload();
@@ -45,31 +39,75 @@ final class WorkspaceBar extends JPanel {
     if (menu != null) menu.deregister();
   }
 
-  private static JButton button(String text, Runnable action) {
-    JButton b = new JButton(text);
-    b.addActionListener(e -> action.run());
-    return b;
+  private static JLabel pill() {
+    JLabel label = new JLabel();
+    label.setOpaque(true);
+    label.setBorder(BorderFactory.createEmptyBorder(1, 7, 1, 7));
+    label.setFont(label.getFont().deriveFont(label.getFont().getSize2D() - 1f));
+    return label;
+  }
+
+  private static void paint(JLabel label, String text, boolean on, boolean warn) {
+    label.setText(text);
+    Color bg = !on ? UiTheme.pick(new Color(0xF3F4F6), new Color(0x374151))
+        : warn ? UiTheme.pick(new Color(0xFEF3C7), new Color(0x78350F))
+        : UiTheme.pick(new Color(0xDCFCE7), new Color(0x14532D));
+    Color fg = !on ? UiTheme.pick(new Color(0x6B7280), new Color(0x9CA3AF))
+        : warn ? UiTheme.pick(new Color(0x92400E), new Color(0xFDE68A))
+        : UiTheme.pick(new Color(0x166534), new Color(0xBBF7D0));
+    label.setBackground(bg);
+    label.setForeground(fg);
   }
 
   private void showState() {
     Router.Config r = work.router.config();
     Replayer.Config o = work.replayer.config();
-    state.setText(Profiles.status(work.engine.configuration().enabled(), r.enabled(), r.active(),
-        r.tools(), o.mode(), o.collection()));
+    boolean mockOn = work.engine.configuration().enabled();
+    paint(mock, mockOn ? "Mock on" : "Mock off", mockOn, false);
+    paint(route, r.enabled() ? "Route " + r.active() : "Route off", r.enabled(), false);
+    route.setToolTipText(Profiles.status(mockOn, r.enabled(), r.active(), r.tools(), o.mode(), o.collection()));
+    boolean off = o.mode() != Replay.Mode.OFF;
+    paint(offline, off ? "Offline " + label(o.mode()) + " · " + o.collection() : "Offline off", off, true);
+    String active = work.profiles().active();
+    chip.setText("Workspace: " + (active.isEmpty() ? "none" : active) + " ▾");
   }
 
-  /** Rebuilds the combo box and the Burp menu from the saved workspaces. */
-  private void reload() {
+  private static String label(Replay.Mode mode) {
+    return mode.name().charAt(0) + mode.name().substring(1).toLowerCase(java.util.Locale.ROOT);
+  }
+
+  /** The chip's menu: radio list to switch, then save/update/delete. */
+  private JPopupMenu popup() {
     Profiles.Library library = work.profiles();
-    loading = true;
-    try {
-      choice.removeAllItems();
-      choice.addItem(NONE);
-      library.profiles().forEach(p -> choice.addItem(p.name()));
-      choice.setSelectedItem(library.active().isEmpty() ? NONE : library.active());
-    } finally {
-      loading = false;
+    JPopupMenu popup = new JPopupMenu();
+    ButtonGroup group = new ButtonGroup();
+    for (Profiles.Profile p : library.profiles()) {
+      JRadioButtonMenuItem item = new JRadioButtonMenuItem(p.name(), p.name().equals(library.active()));
+      item.setToolTipText(p.summary());
+      item.addActionListener(e -> switchTo(p.name()));
+      group.add(item);
+      popup.add(item);
     }
+    if (!library.profiles().isEmpty()) popup.addSeparator();
+    popup.add(MenuGroup.CREATE.style(item("Save current as…", this::saveAs)));
+    String active = library.active();
+    if (!active.isEmpty()) {
+      popup.add(item("Update “" + active + "” from current settings", this::update));
+      popup.addSeparator();
+      popup.add(MenuGroup.DELETE.style(item("Delete “" + active + "”", this::delete)));
+    }
+    return popup;
+  }
+
+  private static JMenuItem item(String text, Runnable action) {
+    JMenuItem item = new JMenuItem(text);
+    item.addActionListener(e -> action.run());
+    return item;
+  }
+
+  /** Rebuilds Burp's ChangeTheWorld menu from the saved workspaces. */
+  void reload() {
+    Profiles.Library library = work.profiles();
     if (menu != null) menu.deregister();
     menu = null;
     JMenu burpMenu = new JMenu("ChangeTheWorld");
@@ -77,12 +115,12 @@ final class WorkspaceBar extends JPanel {
     for (Profiles.Profile p : library.profiles()) {
       JRadioButtonMenuItem item = new JRadioButtonMenuItem(p.name(), p.name().equals(library.active()));
       item.setToolTipText(p.summary());
-      item.addActionListener(e -> choice.setSelectedItem(p.name()));
+      item.addActionListener(e -> switchTo(p.name()));
       group.add(item);
       burpMenu.add(item);
     }
     if (library.profiles().isEmpty()) {
-      JMenuItem hint = new JMenuItem("Save a workspace in the ChangeTheWorld tab");
+      JMenuItem hint = new JMenuItem("Save a workspace from the ChangeTheWorld tab");
       hint.setEnabled(false);
       burpMenu.add(hint);
     }
@@ -95,10 +133,9 @@ final class WorkspaceBar extends JPanel {
   }
 
   private void switchTo(String name) {
-    if (name == null || name.equals(NONE)) return;
     work.profiles().find(name).ifPresent(p -> work.activate(p, () -> {
       reload();
-      message.setText("Switched to " + name + " — " + p.summary());
+      Toast.show(chip, "Workspace " + name + ": " + p.summary());
     }));
   }
 
@@ -118,71 +155,26 @@ final class WorkspaceBar extends JPanel {
               "Workspace", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
       work.saveProfiles(work.profiles().with(p));
       reload();
+      Toast.show(chip, "Saved workspace " + p.name());
     } catch (IllegalArgumentException e) {
-      message.setText(e.getMessage());
+      Toast.show(chip, e.getMessage());
     }
   }
 
   private void update() {
-    String name = (String) choice.getSelectedItem();
-    if (name == null || name.equals(NONE)) {
-      saveAs();
-      return;
-    }
+    String name = work.profiles().active();
+    if (name.isEmpty()) return;
     work.saveProfiles(work.profiles().with(current(name)));
     reload();
-    message.setText("Workspace " + name + " updated from current settings");
+    Toast.show(chip, "Workspace " + name + " updated from current settings");
   }
 
   private void delete() {
-    String name = (String) choice.getSelectedItem();
-    if (name == null || name.equals(NONE)) return;
+    String name = work.profiles().active();
+    if (name.isEmpty()) return;
     // Only the combination is removed; rules, routes and recordings stay.
     work.saveProfiles(work.profiles().without(name));
     reload();
-    message.setText("Workspace " + name + " deleted (settings unchanged)");
-  }
-
-  private void exportLibrary() {
-    JFileChooser chooser = new JFileChooser();
-    chooser.setSelectedFile(new java.io.File("changetheworld-library.json"));
-    if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-    Path file = chooser.getSelectedFile().toPath();
-    var export = new Profiles.Export(work.engine.configuration(), work.router.config(),
-        work.profiles());
-    work.background(() -> {
-      try {
-        Files.writeString(file, Profiles.exportJson(export), StandardCharsets.UTF_8);
-        work.onEdt(() -> message.setText("Library exported to " + file));
-      } catch (Exception e) {
-        work.onEdt(() -> message.setText("Export failed: " + e.getMessage()));
-      }
-    });
-  }
-
-  private void importLibrary() {
-    JFileChooser chooser = new JFileChooser();
-    if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
-    Path file = chooser.getSelectedFile().toPath();
-    work.background(() -> {
-      Profiles.Export library;
-      try {
-        library = Profiles.importJson(new String(
-            Content.readFile(file, Profiles.MAX_JSON), StandardCharsets.UTF_8));
-      } catch (Exception e) {
-        work.onEdt(() -> message.setText("Import failed: " + e.getMessage()));
-        return;
-      }
-      work.onEdt(() -> {
-        if (JOptionPane.showConfirmDialog(this, "Replace mock rules (" + library.mock().rules().size()
-                + "), router profiles (" + library.router().profiles().size() + ") and workspaces ("
-                + library.workspaces().profiles().size() + ")? Offline recordings are kept.",
-                "Import library", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
-        work.importLibrary(library, () -> {
-          reload();
-          message.setText("Library imported from " + file.getFileName());
-        });
-      });
-    });
+    Toast.show(chip, "Workspace " + name + " deleted (settings unchanged)");
   }
 }
