@@ -19,7 +19,7 @@ jobs:
           java-version: '21'
           cache: maven
       - name: Build and test
-        run: mvn -B clean verify
+        run: bash .github/scripts/mvn-retry.sh -B clean verify
       - name: Check shaded jar contents
         run: |
           jar tf target/ChangeTheWorld-*.jar > jar.txt

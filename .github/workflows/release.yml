@@ -24,7 +24,7 @@ jobs:
           [ -n "$POM" ] || { echo "Could not read the project version from pom.xml"; exit 1; }
           [ "v$POM" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME != pom v$POM"; exit 1; }
       - name: Build and test
-        run: mvn -B clean verify
+        run: bash .github/scripts/mvn-retry.sh -B clean verify
       - name: Check shaded jar contents
         run: |
           jar tf target/ChangeTheWorld-*.jar > jar.txt
