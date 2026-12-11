@@ -1,4 +1,4 @@
-# ChangeTheWorld 0.3.0
+# ChangeTheWorld 0.4.0
 
 [English](README.md) · **Tiếng Việt**
 
@@ -19,7 +19,7 @@ Cần JDK 21+, Maven 3.9+ và mạng tới Maven Central ở lần build đầu.
 mvn clean verify
 ```
 
-Nạp **`target/ChangeTheWorld-0.3.0.jar`** qua **Extensions → Installed → Add → Java → Select file**, hoặc tải jar từ trang [Releases](https://github.com/nquangit/ChangeTheWorld/releases). Dùng jar đã shade, **không** dùng `original-ChangeTheWorld-0.3.0.jar`. Montoya không đóng gói vào jar. Gson và RSyntaxTextArea được đóng gói sẵn ở package riêng nên không phải cài thêm gì.
+Nạp **`target/ChangeTheWorld-0.4.0.jar`** qua **Extensions → Installed → Add → Java → Select file**, hoặc tải jar từ trang [Releases](https://github.com/nquangit/ChangeTheWorld/releases). Dùng jar đã shade, **không** dùng `original-ChangeTheWorld-0.4.0.jar`. Montoya không đóng gói vào jar. Gson và RSyntaxTextArea được đóng gói sẵn ở package riêng nên không phải cài thêm gì.
 
 ## Rule và cách match
 
@@ -65,6 +65,20 @@ Nếu rule immediate không đọc được file, vượt giới hạn đồng t
 HEAD ở chế độ immediate trả header/độ dài nhưng không có body. Status 204/205 yêu cầu nội dung rỗng; 204 không có Content-Length. Request có Range/điều kiện vẫn nhận response đầy đủ, không tự tạo 206 hay 304. Rule immediate cho CONNECT/TRACE bị từ chối.
 
 Kết nối trình duyệt → Burp và chứng chỉ HTTPS vẫn phải hoạt động. Hành vi DNS/TLS, HTTP/2 thực tế và tương tác với SOCKS/upstream proxy cần kiểm tra trên bản Burp đang dùng. Tài nguyên không khớp rule vẫn đi ra mạng như thường; extension không biến cả ứng dụng thành offline trừ khi bạn cung cấp đủ mọi tài nguyên.
+
+## Router, Offline và Workspace (0.4.0)
+
+- **Router**: chuyển request khớp sang host, scheme, port hoặc tiền tố path khác, đi qua chính HTTP stack của Burp. Header `Host` tự đổi theo đích. `Location` và `Set-Cookie` được đổi về host gốc. Mặc định chỉ áp cho Proxy; có thể tick thêm Repeater, Intruder, Scanner.
+- **Offline**: lưu response vào collection ngay trong project, lấy từ Proxy history, file HAR hoặc menu chuột phải. Các chế độ:
+  - Strict: không bao giờ ra mạng; request chưa ghi nhận 504 và vào danh sách Missing.
+  - Hybrid: request chưa ghi thì đi lên server và được ghi lại.
+  - Record: luôn lên server và cập nhật bản ghi.
+
+  Ngoài ra có snapshot và khôi phục, so sánh hai bản bằng Comparer, sửa bằng IDE (mỗi lần lưu là áp ngay), export/import `.ctw.zip`. "Go offline" ghim các host đã ghi trong hostname overrides.
+- **Workspace**: thanh trên cùng và menu ChangeTheWorld của Burp chuyển cả Mock, Route và Offline bằng một lần chọn. "Export library" mang rule, route và workspace sang project khác.
+- Proxy history có ghi chú `CTW mock …`, `CTW route …`, `CTW replay …`.
+
+Chi tiết đầy đủ ở README.md tiếng Anh.
 
 ## Không gian làm việc
 

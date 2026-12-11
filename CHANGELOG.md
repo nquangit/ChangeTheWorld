@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-11
 
 - Router tab: route profiles that re-target requests (scheme, host, port, path prefix, Host header, optional auth strip) through Burp's HTTP stack, with Location/Set-Cookie mapped back on responses, a URL tester and a "Route this host to…" menu item.
 - Per-tool router scope (Proxy by default; Repeater, Intruder, Scanner, Extensions and Target optional). Mock rules remain Proxy-only.
