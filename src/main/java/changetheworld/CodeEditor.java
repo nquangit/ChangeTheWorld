@@ -88,7 +88,7 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
     area.setMargin(new Insets(7, 8, 7, 8));
     scroll.setBorder(BorderFactory.createEmptyBorder());
     scroll.setFoldIndicatorEnabled(true);
-    var toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+    var toolbar = new JPanel(new changetheworld.ui.WrapLayout(FlowLayout.LEFT, 6, 4));
     toolbar.add(new JLabel("Language"));
     toolbar.add(language);
     toolbar.add(palette);
@@ -97,8 +97,9 @@ public final class CodeEditor extends JPanel implements AutoCloseable {
     toolbar.add(wrap);
     button(toolbar, "Find / Replace", () -> showSearch(true));
     button(toolbar, "Format JSON", this::formatJson);
-    button(toolbar, "A−", () -> zoom(-1));
-    button(toolbar, "A+", () -> zoom(1));
+    // FlatLaf (Burp) gives every button a 72 px minimum width; these two are one glyph.
+    button(toolbar, "A−", () -> zoom(-1)).putClientProperty("JComponent.minimumWidth", 0);
+    button(toolbar, "A+", () -> zoom(1)).putClientProperty("JComponent.minimumWidth", 0);
     language.addActionListener(e -> {
       if (!programmaticLoad) updateLanguage();
     });

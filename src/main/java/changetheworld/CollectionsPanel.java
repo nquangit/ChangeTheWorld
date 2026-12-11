@@ -298,7 +298,9 @@ final class CollectionsPanel extends JPanel {
     form.add(ignored, c);
     c.gridy = 3;
     c.gridx = 1;
-    form.add(new JLabel("<html><small>Comma-separated; ignored when matching recordings.</small></html>"), c);
+    JLabel ignoredHint = new JLabel("Comma-separated; ignored when matching recordings.");
+    ignoredHint.setEnabled(false);
+    form.add(ignoredHint, c);
     if (JOptionPane.showConfirmDialog(this, form, "Offline options", JOptionPane.OK_CANCEL_OPTION,
             JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) save();
     else loadSettings(); // discard unsaved edits

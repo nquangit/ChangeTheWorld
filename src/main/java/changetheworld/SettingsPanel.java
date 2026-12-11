@@ -51,17 +51,28 @@ final class SettingsPanel extends JPanel {
   }
 
   private static JPanel card(String title, String text, JComponent... controls) {
-    JPanel card = new JPanel(new BorderLayout(0, 6));
+    JPanel card = new JPanel(new BorderLayout(0, 6)) {
+      @Override public Dimension getMaximumSize() { // grow sideways only, as tall as the wrapped text
+        return new Dimension(Math.max(getPreferredSize().width, 900), getPreferredSize().height);
+      }
+    };
     card.setAlignmentX(LEFT_ALIGNMENT);
     card.setBorder(BorderFactory.createCompoundBorder(
         BorderFactory.createTitledBorder(title), BorderFactory.createEmptyBorder(4, 8, 8, 8)));
-    JLabel hint = new JLabel("<html><body style='width:520px'>" + text + "</body></html>");
+    // Plain wrapped text: Burp disables HTML rendering in extension labels.
+    JTextArea hint = new JTextArea(text);
+    hint.setEditable(false);
+    hint.setFocusable(false);
+    hint.setOpaque(false);
+    hint.setLineWrap(true);
+    hint.setWrapStyleWord(true);
+    hint.setBorder(null);
+    hint.setFont(UIManager.getFont("Label.font"));
     hint.setForeground(UIManager.getColor("Label.disabledForeground"));
     card.add(hint, BorderLayout.NORTH);
     JPanel row = new JPanel(new changetheworld.ui.WrapLayout(FlowLayout.LEFT, 6, 2));
     for (JComponent c : controls) row.add(c);
     card.add(row, BorderLayout.CENTER);
-    card.setMaximumSize(new Dimension(820, card.getPreferredSize().height + 40));
     return card;
   }
 
