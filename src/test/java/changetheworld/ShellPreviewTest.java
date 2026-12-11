@@ -54,7 +54,7 @@ class ShellPreviewTest {
           work.engine.configuration(), work.router.config(), work.replayer.config())));
       SwingUtilities.invokeAndWait(() -> {
         try {
-          UIManager.setLookAndFeel("javax.swing.plaf.nimbus.NimbusLookAndFeel");
+          UIManager.setLookAndFeel(System.getProperty("ctw.laf", "javax.swing.plaf.nimbus.NimbusLookAndFeel"));
         } catch (Exception ignored) {
         }
         try (var responses = mockStatic(HttpResponse.class); var bytes = mockStatic(ByteArray.class)) {

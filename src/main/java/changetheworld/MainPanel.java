@@ -109,7 +109,10 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private final JLabel status = new JLabel("Select a rule or Add. Changes take effect after Save.");
   private final javax.swing.Timer timer;
   private UUID editing;
-  private boolean loading, dirty, pending, ignoreRawModified;
+  private boolean loading, dirty, pending;
+  /** Raw editor text as last loaded, saved or synced; Burp's isModified() never resets on its own. */
+  private String rawBaseline = "";
+  private Rule.OverrideType shownType = Rule.OverrideType.INLINE_BODY;
   private long editRevision, diagnosticsVersion = -1;
 
   public MainPanel(Workspace work) {
@@ -388,6 +391,11 @@ public final class MainPanel extends JPanel implements AutoCloseable {
             });
     sourceEditor.addContentListener(this::changed);
     responseHeaders.getDocument().addDocumentListener(listener);
+    type.addActionListener(e -> {
+      Rule.OverrideType now = (Rule.OverrideType) type.getSelectedItem();
+      syncContent(shownType, now);
+      shownType = now;
+    });
     for (var box : List.of(protocol, hostMode, pathMode, type, execution))
       box.addActionListener(
           e -> {
@@ -579,7 +587,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   }
 
   void refreshDiagnostics() {
-    if (!loading && !dirty && !ignoreRawModified && raw.isModified()) changed();
+    if (!loading && !dirty && rawDirty()) changed();
     long current = work.diagnostics.version();
     if (current == diagnosticsVersion) return;
     diagnosticsVersion = current;
@@ -812,10 +820,113 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   }
 
   private void rawInteraction() {
-    ignoreRawModified = false;
+    // Copy, select-all or a context menu are not edits: the 1 s poll compares real content.
     if (type.getSelectedItem() == Rule.OverrideType.RAW_HTTP_RESPONSE
         && validationError.isVisible()) clearValidationError();
-    if (!loading && !dirty) changed();
+  }
+
+  /** True only when the raw editor's text differs from what was last loaded or saved. */
+  private boolean rawDirty() {
+    if (type.getSelectedItem() != Rule.OverrideType.RAW_HTTP_RESPONSE || !raw.isModified())
+      return false;
+    try {
+      return !rawText().equals(rawBaseline);
+    } catch (RuntimeException e) {
+      return true;
+    }
+  }
+
+  private void setRaw(String text) {
+    raw.setResponse(nativeResponse(text));
+    rawBaseline = text;
+  }
+
+  /**
+   * Carries the body across when the override type switches between Inline body and Raw HTTP
+   * response, so edits made in one view show up in the other.
+   */
+  private void syncContent(Rule.OverrideType from, Rule.OverrideType to) {
+    if (loading || from == to || sourceEditor.isLoading()) return;
+    try {
+      if (from == Rule.OverrideType.INLINE_BODY && to == Rule.OverrideType.RAW_HTTP_RESPONSE) {
+        String current;
+        try {
+          current = rawText();
+        } catch (RuntimeException e) {
+          current = "";
+        }
+        String text = withBody(current, inline.getText(), contentType.getText(),
+            ((Number) responseStatus.getValue()).intValue(), responseHeaders.getText());
+        raw.setResponse(nativeResponse(text));
+      } else if (from == Rule.OverrideType.RAW_HTTP_RESPONSE
+          && to == Rule.OverrideType.INLINE_BODY) {
+        String text = rawText();
+        int split = text.indexOf("\r\n\r\n");
+        String body = split < 0 ? "" : text.substring(split + 4);
+        if (!body.equals(inline.getText()))
+          sourceEditor.setSource(body, contentType.getText(), path.getText());
+      }
+    } catch (RuntimeException e) {
+      validationError("Could not copy the body: " + e.getMessage());
+    }
+  }
+
+  /**
+   * Replaces the body of a raw response (building one from the status, headers and
+   * Content-Type fields when it has none) and keeps Content-Length in step.
+   */
+  static String withBody(String rawResponse, String body, String contentType, int status,
+      String extraHeaders) {
+    String head;
+    int split = rawResponse == null ? -1 : rawResponse.indexOf("\r\n\r\n");
+    if (split >= 0) {
+      head = rawResponse.substring(0, split);
+    } else {
+      StringBuilder h = new StringBuilder("HTTP/1.1 ").append(status).append(' ')
+          .append(reason(status));
+      String type = contentType == null || contentType.isBlank()
+          ? "text/plain; charset=utf-8" : contentType.trim();
+      h.append("\r\nContent-Type: ").append(type);
+      for (String line : (extraHeaders == null ? "" : extraHeaders).split("\\R")) {
+        if (line.isBlank() || line.regionMatches(true, 0, "content-length:", 0, 15)) continue;
+        if (line.regionMatches(true, 0, "content-type:", 0, 13)) continue;
+        h.append("\r\n").append(line.trim());
+      }
+      head = h.toString();
+    }
+    String length = "Content-Length: " + body.getBytes(StandardCharsets.UTF_8).length;
+    String[] lines = head.split("\r\n", -1);
+    StringBuilder out = new StringBuilder(lines[0]);
+    boolean replaced = false;
+    for (int i = 1; i < lines.length; i++) {
+      if (lines[i].regionMatches(true, 0, "content-length:", 0, 15)) {
+        out.append("\r\n").append(length);
+        replaced = true;
+      } else {
+        out.append("\r\n").append(lines[i]);
+      }
+    }
+    if (!replaced) out.append("\r\n").append(length);
+    return out.append("\r\n\r\n").append(body).toString();
+  }
+
+  private static String reason(int status) {
+    return switch (status) {
+      case 200 -> "OK";
+      case 201 -> "Created";
+      case 204 -> "No Content";
+      case 301 -> "Moved Permanently";
+      case 302 -> "Found";
+      case 304 -> "Not Modified";
+      case 400 -> "Bad Request";
+      case 401 -> "Unauthorized";
+      case 403 -> "Forbidden";
+      case 404 -> "Not Found";
+      case 500 -> "Internal Server Error";
+      case 502 -> "Bad Gateway";
+      case 503 -> "Service Unavailable";
+      default -> "Status";
+    };
   }
 
   private void setPending(boolean value) {
@@ -831,7 +942,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   }
 
   private boolean confirmDiscard() {
-    return !(dirty || raw.isModified())
+    return !(dirty || rawDirty())
         || JOptionPane.showConfirmDialog(
                 this,
                 "Discard unsaved rule changes?",
@@ -920,12 +1031,12 @@ public final class MainPanel extends JPanel implements AutoCloseable {
       loadMetadata(r);
       sourceEditor.setSource(
           r.type() == Rule.OverrideType.INLINE_BODY ? r.content() : "", r.contentType(), r.path());
-      raw.setResponse(
-          nativeResponse(
-              r.type() == Rule.OverrideType.RAW_HTTP_RESPONSE
-                  ? r.content()
-                  : "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"));
-      ignoreRawModified = false;
+      setRaw(
+          r.type() == Rule.OverrideType.RAW_HTTP_RESPONSE
+              ? r.content()
+              : withBody("", r.content() == null || r.type() != Rule.OverrideType.INLINE_BODY
+                  ? "" : r.content(), r.contentType(), r.responseStatus(), r.responseHeaders()));
+      shownType = r.type();
       ((CardLayout) cards.getLayout()).show(cards, r.type().name());
       updateScope();
       setDirty(false);
@@ -971,7 +1082,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     if (!confirmDiscard()) return;
     selectId(null);
     load(r);
-    if (rawSeed != null) raw.setResponse(nativeResponse(rawSeed));
+    if (rawSeed != null) setRaw(rawSeed);
     detailTabs.setSelectedIndex(0);
     setDirty(true);
     status.setText("New rule — review scope and Save to activate");
@@ -1113,7 +1224,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
               } finally {
                 loading = false;
               }
-              if (t == Rule.OverrideType.RAW_HTTP_RESPONSE) ignoreRawModified = true;
+              if (t == Rule.OverrideType.RAW_HTTP_RESPONSE) setRaw(content);
               setDirty(false);
               clearValidationError();
               status.setText("Rule saved and activated");
@@ -1263,7 +1374,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private void duplicate() {
     Rule r = selected();
     if (pending || r == null) return;
-    boolean discard = dirty || raw.isModified();
+    boolean discard = dirty || rawDirty();
     if (discard && !confirmDiscard()) return;
     if (discard || !Objects.equals(editing, r.id())) load(r);
     loading = true;
@@ -1287,7 +1398,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private void toggle(Rule rule, boolean value) {
     if (pending || rule.enabled() == value) return;
     boolean discard =
-        Objects.equals(editing, rule.id()) && (dirty || raw.isModified());
+        Objects.equals(editing, rule.id()) && (dirty || rawDirty());
     if (discard && !confirmDiscard()) {
       int row = displayedRules.indexOf(rule);
       if (row >= 0) model.fireTableCellUpdated(row, 0);

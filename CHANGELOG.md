@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fixed a rule staying "Unsaved" after Save (and the discard prompt that followed). Burp's raw editor never clears its modified flag, so the raw view is now compared by content; copy, select-all and right-click no longer count as edits.
+- Switching a rule between Inline body and Raw HTTP response carries the body across. Raw gets the inline body with Content-Length updated and its own status/headers kept; a new raw response is built from the status, headers and Content-Type fields.
+- Removed HTML from labels (Burp does not render it in extensions); hints are plain text.
+- Sizing under Burp's FlatLaf and UI scaling: primary buttons match Burp's button height, the editor toolbar wraps instead of clipping, Router form labels line up, and the target error takes no space until there is one.
+
 ## 0.5.0 — 2026-12-11
 
 - Cleaner UI following Corestra's conventions:

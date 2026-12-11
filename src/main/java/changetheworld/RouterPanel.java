@@ -60,6 +60,7 @@ final class RouterPanel extends JPanel {
     Color red = UiTheme.pick(new Color(0xB42318), new Color(0xF87171));
     error.setForeground(red);
     targetError.setForeground(red);
+    targetError.setVisible(false);
 
     JPanel left = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 2));
     left.add(enabled);
@@ -142,7 +143,7 @@ final class RouterPanel extends JPanel {
     JPanel prefix = new JPanel(new GridLayout(1, 0, 4, 0));
     prefix.add(pathFrom);
     prefix.add(pathTo);
-    addRow(send, row, "Path prefix → to", prefix);
+    addRow(send, row, "Rewrite path", prefix);
     target.setToolTipText("scheme://host:port; any part left out keeps the original"
         + " (e.g. https://, uat.example, :8443)");
     pathFrom.setToolTipText("Prefix to replace, e.g. /api/v1/");
@@ -227,7 +228,11 @@ final class RouterPanel extends JPanel {
     c.anchor = GridBagConstraints.WEST;
     c.gridy = row[0]++;
     c.gridx = 0;
-    form.add(new JLabel(label), c);
+    JLabel l = new JLabel(label);
+    // One label column width for every section so the fields line up.
+    l.setPreferredSize(new Dimension(new JLabel("Host header").getPreferredSize().width + 8,
+        l.getPreferredSize().height));
+    form.add(l, c);
     c.gridx = 1;
     c.weightx = 1;
     form.add(field, c);
@@ -283,8 +288,10 @@ final class RouterPanel extends JPanel {
     try {
       parseTarget(target.getText());
       targetError.setText(" ");
+      targetError.setVisible(false);
     } catch (IllegalArgumentException e) {
       targetError.setText(e.getMessage());
+      targetError.setVisible(true);
     }
   }
 

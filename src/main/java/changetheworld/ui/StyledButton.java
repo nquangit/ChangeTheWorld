@@ -72,7 +72,7 @@ public final class StyledButton extends JButton {
         setFocusPainted(false);
         setRolloverEnabled(true);
         setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        setMargin(new Insets(4, 11, 4, 11));
+        setMargin(new Insets(2, 10, 2, 10));
     }
 
     /** Primary (indigo) — main creation actions such as «+ New Flow». */
@@ -141,6 +141,7 @@ public final class StyledButton extends JButton {
     @Override
     public Dimension getPreferredSize() {
         Dimension d = super.getPreferredSize();
-        return new Dimension(d.width + 4, Math.max(28, d.height + 2));
+        // Same height as Burp's own buttons; a fixed minimum looked oversized next to them.
+        return new Dimension(d.width + 4, d.height);
     }
 }
