@@ -1,4 +1,4 @@
-# Architecture — v0.3.0
+# Architecture — v0.4.0
 
 ## Components
 
@@ -9,7 +9,8 @@
 | `MatchCondition` / `MatchInput` | AND/NOT conditions on query parameters, headers, cookies and the first 64 KiB of the body; short-lived lazy view of the Montoya request used only while matching |
 | `TimedCharSequence` | Deadline-bounded CharSequence that aborts runaway regexes (50 ms in matching, 5 s in editor Replace all) |
 | `RuleEngine` | Atomic ordered configuration snapshots; first enabled match; `explain` for the rule tester; Target-scope predicate and rate-limited regex-timeout diagnostics |
-| `OverrideHttpHandler` | Strict Proxy-only filtering, request-stage ownership, native spoof, once-only upstream replacement and failure policies |
+| `OverrideHttpHandler` | Pipeline owner: Mock (Proxy only) then Router (its tool scope), request-stage ownership, native spoof, once-only upstream replacement, history notes and failure policies |
+| `Router`, `Route`, `RouterPanel` | Route profiles, tool scope, request re-targeting, response header mapping, Router tab and URL tester |
 | `PendingOverrides` | Bounded expiring response-mode decisions keyed by documented general HTTP request/response IDs |
 | `ResponseOverrides` | Stateless native message serialization, upstream body replacement and scoped request cache headers |
 | `Content` | Swing-independent bounded file provider, raw/configured header validation, immediate generation and header normalization |
@@ -21,7 +22,9 @@
 
 ## Request and response paths
 
-Register one `HttpHandler` via `api.http().registerHttpHandler(handler)`. Every request and response callback first checks `toolSource().isFromTool(ToolType.PROXY)`; all other tools return the exact original message via continueWith. Do not register a second Proxy response modifier.
+Register one `HttpHandler` via `api.http().registerHttpHandler(handler)`. The request callback runs Mock only for `ToolType.PROXY` and the Router only for the tools selected in the Router tab (Proxy by default); everything else returns the exact original message via continueWith. Do not register a second response modifier.
+
+Router stage (after Mock, so mock rules still match the URL the client sees): the first enabled route of the active profile that matches gets `withService(host, port, secure)` and an optional path-prefix replacement. If the origin changes, `Host` is set to the target (or kept, per route), because Burp does not rewrite it. Routes can also strip `Authorization` and `Cookie`. Burp resolves DNS before the handler is called, so an unresolvable original host never reaches the router. Hostname overrides and upstream proxy rules apply to the routed target (spike P0). When response rewriting is on, the decision is kept in `PendingOverrides`, and the response maps `Location`/`Content-Location` back to the client origin, removes `Set-Cookie` `Domain`, and removes `Secure` when the client used http. An upstream mock on the same request replaces the body after that. Route errors send the original request unchanged. Proxy history shows the original host, so each decision adds an annotation note.
 
 At request time, evaluate the engine's ordered immutable snapshot once. Each compiled rule checks cheap fields first (enabled, protocol, port, method, host, path), then conditions through a `MatchInput` that lazily reads parameters, headers, cookies or a 64 KiB body prefix from the Montoya request, then the optional Target-scope predicate. Every regex runs on a `TimedCharSequence` with a 50 ms budget; a timeout is a non-match. `PendingOverrides` still stores only the compact `Rule.Request`, never headers or bodies. `explain` evaluates the same snapshot rule by rule for the tester (run on the background worker) and reports the first failing check. No match means immediate pass-through, with no retained state. A first winning upstream-mode rule is not bypassed for a later immediate rule.
 
@@ -30,6 +33,16 @@ At request time, evaluate the engine's ordered immutable snapshot once. Each com
 **Upstream mode:** retain the selected rule and request scope under the general request's message ID, optionally strip cache/conditional/range headers for that rule, and continue the request. In `handleHttpResponseReceived`, consume that saved decision once, replace the real response body using native message methods, preserve applicable status/headers/version/annotations, and return it. Duplicate callbacks, unmatched requests, expired decisions and synthetic responses have no decision and pass through. Never re-match an in-flight response against newly edited rules.
 
 This deliberately replaces the v0.1.x ProxyRequestHandler/ProxyResponseHandler registration with a general HttpHandler. The original Proxy-specific action interfaces lack native spoof. One API family owns both execution modes and supplies documented request/response ID correlation, eliminating assumptions about correlation/order between different handler families. Upstream replacement now occurs at general response-received time instead of the Proxy final-send stage; later Burp interception/rules or other extensions can still change the message. Validate interoperability manually.
+
+## Offline replay
+
+`Replayer` decides before the router, from an immutable index of the active collection (key = method, origin, path, sorted query minus ignored parameters). Only origins present in the collection are in play. A hit is served with `RequestToBeSentAction.spoof`; chunked recordings are de-chunked at serve time; an upstream-mode mock rule is applied on top. A Strict miss returns a local no-store 504 and is listed as missing (session only, 500 entries). A Hybrid miss continues upstream (and through the router); if recording is on, the request body is kept in `PendingOverrides`, and the raw upstream response (`toByteArray`, before route rewrite and mock) is added on the background worker. `ReplayStore` stores responses as gzip blobs keyed by SHA-256 (shared across collections, reference-counted, garbage-collected on delete) plus one JSON string per exchange, so a recording writes one or two small entries. A 512 MiB compressed quota refuses new blobs. "Go offline" exports project options, adds hostname overrides to 127.0.0.1 for the collection hosts, and remembers which ones it added (`changetheworld.offline-dns.v1`) so "Back online" removes only those.
+
+Snapshots are hidden children linked to the collection's stable id. They copy only exchange metadata and add references to shared blobs. Automatic snapshots taken before delete, import or restore are pruned to the newest 10 per collection. `ReplayEdits` exports a decoded body to `~/ChangeTheWorld/edits`, and the Offline tab's 1-second timer polls modification times on the background worker. A changed file becomes a new raw response: the original head minus `Content-Encoding`, `Transfer-Encoding` and `Content-Length`, plus a fresh length. It is stored through `replaceResponse`. Record mode returns `Fetch(true)` for known origins and for URLs in Target scope. Bundles (`ReplayBundle`) are zip files with `manifest.json` plus `responses/<sha256>`, with every limit checked on import.
+
+## Workspaces
+
+`Profiles.Profile` captures `Configuration.enabled`, the router's enabled flag, active profile and tools, and the replayer's mode, collection and tools. `Workspace.activate` publishes a new mock configuration only when the enabled flag changes (through the existing background `apply`), updates the router snapshot, and rebuilds the replay index on the worker. Each module keeps its own immutable snapshot, so a request already in flight is unaffected. `WorkspaceBar` sits above the module tabs. It refreshes its status line every second (the timer stops on unload) and registers a `ChangeTheWorld` JMenu in Burp's menu bar, which it deregisters on rebuild and on unload. Library import parses the mock, router and workspaces parts with their own validators before anything is applied.
 
 ## Complete response generation
 

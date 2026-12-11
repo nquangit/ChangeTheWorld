@@ -14,10 +14,22 @@ import javax.swing.*;
 public final class TrafficMenu implements ContextMenuItemsProvider {
   private final Workspace work;
   private final MainPanel panel;
+  private final RouterPanel router;
+  private final CollectionsPanel offline;
 
   public TrafficMenu(Workspace work, MainPanel panel) {
+    this(work, panel, null);
+  }
+
+  TrafficMenu(Workspace work, MainPanel panel, RouterPanel router) {
+    this(work, panel, router, null);
+  }
+
+  TrafficMenu(Workspace work, MainPanel panel, RouterPanel router, CollectionsPanel offline) {
     this.work = work;
     this.panel = panel;
+    this.router = router;
+    this.offline = offline;
   }
 
   @Override
@@ -44,7 +56,41 @@ public final class TrafficMenu implements ContextMenuItemsProvider {
     JMenuItem test = new JMenuItem("Test rules against this request");
     test.addActionListener(e -> panel.testRequest(selected.request()));
     menu.add(test);
+    if (offline != null) {
+      menu.addSeparator();
+      List<HttpRequestResponse> items =
+          event.selectedRequestResponses().isEmpty()
+              ? List.of(selected)
+              : List.copyOf(event.selectedRequestResponses());
+      JMenuItem add = new JMenuItem("Add to offline collection (" + items.size() + ")");
+      add.addActionListener(e -> offline.add(items, "menu"));
+      menu.add(add);
+    }
+    if (router != null) {
+      menu.addSeparator();
+      JMenuItem route = new JMenuItem("Route this host to…");
+      route.addActionListener(e -> route(selected));
+      menu.add(route);
+    }
     return List.of(menu);
+  }
+
+  private void route(HttpRequestResponse selected) {
+    try {
+      var request = ResponseOverrides.request(selected.request());
+      String target =
+          JOptionPane.showInputDialog(
+              panel,
+              "Send all " + request.host() + " traffic to (e.g. https://uat.example.com:8443)",
+              request.protocol() + "://" + request.host());
+      if (target == null || target.isBlank()) return;
+      var to = Router.parse(target);
+      router.addRoute(
+          Route.of(request.host() + " → " + to.host(), request.host(), to.protocol(), to.host(),
+              to.port()));
+    } catch (RuntimeException e) {
+      panel.error("Could not add route: " + e.getMessage());
+    }
   }
 
   private void prepare(HttpRequestResponse selected, boolean export) {

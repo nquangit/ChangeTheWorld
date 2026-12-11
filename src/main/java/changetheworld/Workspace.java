@@ -12,6 +12,9 @@ import javax.swing.SwingUtilities;
 public final class Workspace implements AutoCloseable {
   public final MontoyaApi api;
   public final RuleEngine engine;
+  public final Router router;
+  public final Replayer replayer;
+  static final long REPLAY_QUOTA = 512L * 1024 * 1024;
   public final Diagnostics diagnostics;
   private final ProjectStore store;
   private final ThreadPoolExecutor io =
@@ -28,8 +31,13 @@ public final class Workspace implements AutoCloseable {
           });
   private final AtomicBoolean closed = new AtomicBoolean();
   private final AtomicBoolean saveRequested = new AtomicBoolean();
+  private final AtomicBoolean routerSaveRequested = new AtomicBoolean();
   private final Object activationLock = new Object();
   private volatile MainPanel panel;
+  private volatile CollectionsPanel collections;
+  private volatile RouterPanel routes;
+  private volatile WorkspaceBar bar;
+  private volatile Profiles.Library profiles = Profiles.Library.empty();
 
   public Workspace(MontoyaApi api) {
     this(api, api.scope()::isInScope);
@@ -43,6 +51,7 @@ public final class Workspace implements AutoCloseable {
             inScope,
             (rule, reason) ->
                 diagnostics.message(reason + " while matching rule " + rule.id(), true));
+    router = new Router(inScope);
     ProjectStore candidate = null;
     try {
       candidate = new ProjectStore(api.persistence().extensionData());
@@ -51,6 +60,18 @@ public final class Workspace implements AutoCloseable {
           "Project persistence unavailable; session only. Export JSON before unloading.", true);
     }
     store = candidate;
+    ReplayStore replayStore = null;
+    if (store != null)
+      try {
+        replayStore = new ReplayStore(api.persistence().extensionData(), REPLAY_QUOTA);
+      } catch (RuntimeException e) {
+        diagnostics.message("Offline collections could not be loaded; replay disabled.", true);
+      }
+    replayer = new Replayer(replayStore, this::background, inScope);
+  }
+
+  public ProjectStore store() {
+    return store;
   }
 
   public boolean isClosed() {
@@ -72,13 +93,46 @@ public final class Workspace implements AutoCloseable {
                       + " until an explicit save.",
                   true);
             }
+          if (store != null)
+            try {
+              router.update(store.loadRouter());
+            } catch (RuntimeException e) {
+              router.update(Router.Config.empty().with(false, "", java.util.Map.of(), null));
+              diagnostics.message(
+                  "Saved router configuration could not be loaded; router disabled. Existing data"
+                      + " retained until an explicit save.",
+                  true);
+            }
+          if (store != null)
+            try {
+              profiles = store.loadProfiles();
+            } catch (RuntimeException e) {
+              diagnostics.message("Saved workspaces could not be loaded.", true);
+            }
+          if (store != null)
+            try {
+              replayer.update(store.loadReplay());
+            } catch (RuntimeException e) {
+              diagnostics.message(
+                  "Saved offline settings could not be loaded; replay is off.", true);
+            }
           onEdt(
               () -> {
                 panel = new MainPanel(this);
-                api.userInterface().applyThemeToComponent(panel);
+                var tabs = new javax.swing.JTabbedPane();
+                tabs.addTab("Mock", panel);
+                routes = new RouterPanel(this);
+                tabs.addTab("Router", routes);
+                collections = new CollectionsPanel(this);
+                tabs.addTab("Offline", collections);
+                bar = new WorkspaceBar(this);
+                var root = new javax.swing.JPanel(new java.awt.BorderLayout());
+                root.add(bar, java.awt.BorderLayout.NORTH);
+                root.add(tabs, java.awt.BorderLayout.CENTER);
+                api.userInterface().applyThemeToComponent(root);
                 panel.applyEditorTheme();
-                api.userInterface().registerSuiteTab("ChangeTheWorld", panel);
-                api.userInterface().registerContextMenuItemsProvider(new TrafficMenu(this, panel));
+                api.userInterface().registerSuiteTab("ChangeTheWorld", root);
+                api.userInterface().registerContextMenuItemsProvider(new TrafficMenu(this, panel, routes, collections));
               });
         });
   }
@@ -108,6 +162,95 @@ public final class Workspace implements AutoCloseable {
                     + " engine="
                     + config.enabled(),
                 false);
+        });
+  }
+
+  public Profiles.Library profiles() {
+    return profiles;
+  }
+
+  /** Saves the workspace list in the project off the EDT. */
+  public void saveProfiles(Profiles.Library library) {
+    profiles = library;
+    background(
+        () -> {
+          if (store != null)
+            try {
+              store.saveProfiles(library);
+            } catch (RuntimeException e) {
+              diagnostics.message("Workspace save failed; kept for this session.", true);
+            }
+        });
+  }
+
+  /** One-click switch: every module takes its setting from the profile. EDT. */
+  public void activate(Profiles.Profile profile, Runnable onEdtDone) {
+    Configuration mock = engine.configuration();
+    if (mock.enabled() != profile.mock())
+      apply(
+          () -> new Configuration(
+              Configuration.SCHEMA_VERSION, profile.mock(), mock.debug(), mock.rules()),
+          applied -> {
+            if (panel != null) panel.externalChange(applied);
+          },
+          error -> diagnostics.message("Workspace mock switch failed: " + error, true));
+    updateRouter(profile.applyTo(router.config()));
+    if (routes != null) routes.reload();
+    saveProfiles(profiles.activate(profile.name()));
+    updateReplay(
+        profile.applyTo(replayer.config()),
+        () -> {
+          if (collections != null) collections.loadSettings();
+          onEdtDone.run();
+        });
+    diagnostics.message("Workspace " + profile.name() + ": " + profile.summary(), false);
+  }
+
+  /** Replaces mock rules, router settings and workspaces from a library file. EDT. */
+  public void importLibrary(Profiles.Export library, Runnable onEdtDone) {
+    apply(
+        library::mock,
+        applied -> {
+          if (panel != null) panel.externalChange(applied);
+        },
+        error -> diagnostics.message("Library mock rules rejected: " + error, true));
+    updateRouter(library.router());
+    if (routes != null) routes.reload();
+    saveProfiles(library.workspaces());
+    onEdt(onEdtDone);
+  }
+
+  /** Activates a router configuration now and saves it in the project off the EDT. */
+  public void updateRouter(Router.Config config) {
+    synchronized (activationLock) {
+      if (closed.get()) return;
+      routerSaveRequested.set(true);
+      router.update(config);
+    }
+    background(
+        () -> {
+          if (store != null)
+            try {
+              store.saveRouter(config);
+            } catch (RuntimeException e) {
+              diagnostics.message(
+                  "Router save failed; routes remain active in memory for this session.", true);
+            }
+        });
+  }
+
+  /** Activates offline settings (index rebuilt off the EDT) and saves them in the project. */
+  public void updateReplay(Replayer.Config config, Runnable onEdtDone) {
+    background(
+        () -> {
+          replayer.update(config);
+          if (store != null)
+            try {
+              store.saveReplay(config);
+            } catch (RuntimeException e) {
+              diagnostics.message("Offline settings save failed; active for this session.", true);
+            }
+          onEdt(onEdtDone);
         });
   }
 
@@ -203,19 +346,29 @@ public final class Workspace implements AutoCloseable {
   public void close() {
     if (!closed.compareAndSet(false, true)) return;
     Configuration latest;
+    Router.Config latestRouter;
     synchronized (activationLock) {
       latest = engine.configuration();
+      latestRouter = router.config();
+      router.update(Router.Config.empty().with(false, "", java.util.Map.of(), null));
       engine.update(
           new Configuration(
               Configuration.SCHEMA_VERSION, false, false, java.util.List.of()));
     }
+    try {
+      replayer.update(replayer.config().with(Replay.Mode.OFF, replayer.config().collection(),
+          null, false, null));
+    } catch (RuntimeException ignored) {
+      // Unloading must not fail because the index could not be rebuilt.
+    }
     io.getQueue().clear();
     // Flush the latest explicit save instead of losing queued settings during a reload.
-    if (saveRequested.get() && store != null)
+    if ((saveRequested.get() || routerSaveRequested.get()) && store != null)
       io.execute(
           () -> {
             try {
-              store.save(latest);
+              if (saveRequested.get()) store.save(latest);
+              if (routerSaveRequested.get()) store.saveRouter(latestRouter);
             } catch (RuntimeException e) {
               diagnostics.message(
                   "Final project save failed; retain a JSON backup before unloading.", true);
@@ -233,6 +386,8 @@ public final class Workspace implements AutoCloseable {
     SwingUtilities.invokeLater(
         () -> {
           if (panel != null) panel.close();
+          if (collections != null) collections.close();
+          if (bar != null) bar.close();
         });
   }
 }

@@ -1,4 +1,4 @@
-# ChangeTheWorld 0.3.0
+# ChangeTheWorld 0.4.0
 
 **English** · [Tiếng Việt](README.vi.md)
 
@@ -14,7 +14,7 @@ Requirements: JDK 21+, Maven 3.9+, network access to Maven Central for the first
 mvn clean verify
 ```
 
-Load **`target/ChangeTheWorld-0.3.0.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.3.0.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
+Load **`target/ChangeTheWorld-0.4.0.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.4.0.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
 
 The starter used Gradle. It was deliberately migrated to Maven at the user's request; the original starter is preserved in the first Git commit.
 
@@ -62,6 +62,59 @@ If a matching immediate rule cannot read a file, exceeds concurrency capacity or
 Immediate HEAD returns representation headers/length with no body. Inline/File status 204/205 requires empty content; 204 omits Content-Length. Full responses are served even when incoming headers contain Range/conditional validators; no partial 206 or conditional 304 is synthesized. CONNECT/TRACE immediate rules are rejected. Other methods use the exact method configured in the rule.
 
 Browser-to-Burp connectivity and HTTPS trust/handshake are still necessary. Montoya documents HTTP request suppression; connection preparation, DNS/TLS behavior, actual HTTP/2 framing and SOCKS/upstream-proxy interaction must still be verified in the installed Burp version. Unmatched resources continue through the network. This extension does not make an entire application work offline unless every required resource is supplied locally.
+
+## Router — send traffic to another environment
+
+The **Router** tab sends matching requests to another scheme, host, port or path prefix through Burp's own HTTP stack, so hostname overrides, upstream proxies and TLS settings still apply. Typical use: a mobile app hard-coded to PROD talks to UAT without being rebuilt.
+
+- **Profiles** are named lists of routes. Pick the active one in the combo box; the switch takes effect for the next request. *New* copies the current routes.
+- **Tools**: Proxy by default. Tick Repeater, Intruder, Scanner and so on to route their requests with the same profile.
+- **Routes**: the first enabled match wins. Matching works like mock rules (host exact, wildcard or regex; path prefix, glob or regex; ports; methods; scope). An empty target field keeps the original value. Switching http↔https maps ports 80↔443.
+- **Host header** follows the target by default. Optional **Strip Authorization and Cookie** keeps one environment's credentials away from another. **Rewrite Location and Set-Cookie back** (on by default) keeps redirects and cookies on the host the client asked for.
+- **Test URL** shows which route wins and where the request goes. In Proxy history, routed items carry a note `CTW route <name> → <target>`, and mocked items carry `CTW mock <name>`.
+- Right-click a request → **ChangeTheWorld → Route this host to…** adds a route for that host.
+
+Notes: the original host must resolve (Burp resolves DNS before extensions see the request; add a hostname override if needed). `text/event-stream` responses are not passed to extensions, so they are routed but not rewritten.
+
+## Offline — record and replay an application
+
+The **Offline** tab keeps collections of recorded responses inside the Burp project and serves them without contacting the server.
+
+1. **Fill a collection**: *Import from Proxy history…* (filter by host), *Import HAR…*, or right-click requests → **ChangeTheWorld → Add to offline collection**. Responses are stored exactly as the server sent them, compressed, and each distinct body is stored once. Repeating a URL keeps the newest response.
+2. **Pick a mode**:
+   - **Strict**: recorded requests are served locally. Anything else on a recorded host gets a local `504` (marked `X-CTW-Offline: miss`) and appears in the *Missing* list. It never goes to the network.
+   - **Hybrid**: recorded requests are served locally. Misses go to the server and, with *Record misses* on, their responses are added to the collection.
+   - **Record**: everything goes to the server and every response updates the recordings ("refresh"). Hosts already in the collection and hosts in Burp's Target scope are captured, so an empty collection can be filled by just browsing an in-scope app.
+   - **Off**.
+   Only hosts present in the collection are affected; other traffic passes through untouched.
+3. **Go offline** switches to Strict and pins every recorded host to `127.0.0.1` in Burp's hostname resolution overrides. Burp resolves DNS before extensions see a request, so this makes recorded hosts work with no network at all. **Back online** switches to Hybrid and removes only the overrides CTW added.
+
+Matching uses method + scheme + host + port + path + query. Query parameter order is ignored, and the *Ignored query params* list (cache busters like `_`, `ts`, `cb`) is dropped. Several recordings of the same POST are told apart by request body; otherwise the newest wins. HEAD is answered from the GET recording. Upstream-mode mock rules still apply on top of a replayed response, so a recorded app can be tweaked without editing the recording. Replayed items get a `CTW replay <collection> #<id>` note in Proxy history.
+
+**Versions and editing**
+- **Snapshots…** freezes the collection under a name (for example `v1.2`), compares a snapshot with the current state, restores it, or deletes it. Before every delete, import or restore CTW takes an automatic snapshot. The newest 10 automatic snapshots are kept, so there is nothing to clean up by hand. Snapshots share stored bodies, so they cost almost no space.
+- **Compare with collection…** lists added, removed and changed recordings between two collections, for example two app versions. Double-click a changed row to open both responses in Burp Comparer.
+- **Edit in IDE** writes the selected recording's body, decompressed, to `~/ChangeTheWorld/edits/` and opens it with the system editor. Every save updates the recording within a second (headers are kept, and `Content-Length` is fixed). A status line shows what was applied.
+- The **Served** column counts how often each recording was replayed this session (coverage). The footer shows how many were served.
+- **Export…** writes the collection, or only the selected rows, to a `.ctw.zip` bundle. `Set-Cookie` headers are removed by default before sharing. **Import bundle…** adds a bundle to the current collection, after checking sizes, paths and hashes.
+
+Storage is capped at 512 MiB per project; when full, new recordings are refused (shown in the status line and diagnostics) and existing ones keep working. Deleting recordings or collections frees their space automatically.
+
+## Workspaces — switch environment and scenario in one step
+
+The bar at the top of the ChangeTheWorld tab saves the current combination of settings as a named **workspace**:
+- mock on or off;
+- the active router profile and its tools;
+- the offline mode, collection and tools.
+
+Pick a workspace in the bar, or in Burp's top menu **ChangeTheWorld**, to switch every module at once. The next request uses the new settings; requests already in flight keep their decision. The right side of the bar always shows the live state, for example `Mock on · Route uat (Proxy, Repeater) · Offline Hybrid: shop`.
+
+- **Save as…** saves the current settings under a name.
+- **Update** overwrites the selected workspace with the current settings.
+- **Delete** removes only the combination; rules, routes and recordings stay.
+- **Export library…** / **Import library…** move mock rules, router profiles and workspaces between projects as one JSON file. Recordings travel separately as `.ctw.zip` bundles from the Offline tab. Import checks every part before replacing anything, and keeps existing recordings.
+
+Everything is stored in the Burp project; nothing goes to global preferences.
 
 ## Editing workspace
 

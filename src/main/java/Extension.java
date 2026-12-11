@@ -17,7 +17,8 @@ public class Extension implements BurpExtension {
       return;
     }
     Workspace workspace = new Workspace(api, api.scope()::isInScope);
-    OverrideHttpHandler handler = new OverrideHttpHandler(workspace.engine, workspace.diagnostics);
+    OverrideHttpHandler handler = new OverrideHttpHandler(
+            workspace.engine, workspace.router, workspace.replayer, workspace.diagnostics);
     api.extension()
         .registerUnloadingHandler(
             () -> {
@@ -28,7 +29,7 @@ public class Extension implements BurpExtension {
     workspace.start();
     api.logging()
         .logToOutput(
-            "ChangeTheWorld 0.2.0 loaded — Proxy only; immediate rules suppress upstream requests,"
-                + " response-mode rules wait for upstream.");
+            "ChangeTheWorld loaded — mock rules apply to Proxy traffic; the router applies to the"
+                + " tools chosen in its tab (Proxy by default).");
   }
 }

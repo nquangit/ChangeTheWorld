@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChangeTheWorld — HTTP Virtualization Toolkit: đề xuất thiết kế</title>
+<meta name="claude:search" content="Design proposal for extending a Burp Suite Montoya extension from response mocking into an HTTP virtualization toolkit: mock, offline record and replay stored inside the Burp project, RFC 9111 response cache, traffic router, per-tool scope and workspace profiles. Read the settled decisions, the request pipeline diagram, verified versus unverified API facts, automatic housekeeping rules and the roadmap. Architecture document, similar to an engineering RFC or design doc.">
+<style>
+/* VOICE: kỹ thuật, điềm tĩnh, kết luận trước — như một design doc/RFC nội bộ.
+   IDEA: bản vẽ kỹ thuật của một đường ống xử lý HTTP (monograph kiến trúc).
+   PICTURE: sơ đồ pipeline request/response một handler, các lối thoát spoof.
+   COLOUR and TYPE: trắng/đen, mặt phẳng bê tông, vàng an toàn chỉ cho phạm vi MVP; font hệ thống.
+   LAYOUT: cột chữ ≤ 1240px, bảng phẳng, mục lục cuộn ngang, quyết định đã chốt ở đầu. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#111,#ececea);--mute:light-dark(#55554f,#a9a9a3);--plane:light-dark(#ecece8,#262624);--line:light-dark(#c9c9c3,#3d3d3a);--hi:#ffe600;--hiink:#111;--ok:light-dark(#0b6b3a,#6fd39b);--warn:light-dark(#8a4b00,#ffb454);--bad:light-dark(#a1121b,#ff8a8a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.text{max-width:76ch}
+h1{font-size:clamp(30px,4.4vw,48px);line-height:1.08;margin:0 0 14px;text-wrap:balance;font-weight:750;letter-spacing:-.01em}
+h2{font-size:clamp(24px,2.6vw,32px);line-height:1.15;margin:0 0 12px;text-wrap:balance}
+h3{font-size:19px;margin:26px 0 8px}
+p{margin:0 0 12px}
+.lede{font-size:18px;color:var(--mute);max-width:72ch}
+.plane{background:var(--plane)}
+nav.toc{position:relative;border-block:1px solid var(--line);background:var(--bg);z-index:5}
+@media(min-width:900px){nav.toc{position:sticky;top:0}}
+nav.toc .scroll{display:flex;gap:4px;padding:6px max(5vw,16px);white-space:nowrap}
+nav.toc a{color:var(--ink);text-decoration:none;padding:10px 12px;border-radius:6px;font-size:14px}
+nav.toc a:hover,nav.toc a:focus-visible{background:var(--plane);outline:2px solid var(--ink)}
+table{border-collapse:collapse;width:100%;margin:10px 0 18px;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{font-weight:650;border-bottom:2px solid var(--ink)}
+.tag{display:inline-block;font-size:13px;font-weight:650;padding:1px 8px;border-radius:99px;border:1px solid currentColor;white-space:nowrap}
+.go{color:var(--ok)}.mod{color:var(--warn)}.no{color:var(--bad)}
+.mvp{background:var(--hi);color:var(--hiink);border-color:var(--hiink)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:20px 32px}
+.card{border:1px solid var(--line);padding:16px 18px;border-radius:4px;background:var(--bg)}
+.card h3{margin-top:0}
+ul,ol{padding-left:1.25em;margin:0 0 12px}li{margin:3px 0}
+code{font:14px/1.4 ui-monospace,"Cascadia Code",Consolas,monospace;background:var(--plane);padding:1px 4px;border-radius:3px;overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--plane);padding:14px;border-radius:4px;font:13.5px/1.5 ui-monospace,Consolas,monospace}
+.card pre,.plane pre{background:var(--bg);border:1px solid var(--line)}
+pre code{background:none;padding:0}
+figure{margin:18px 0 8px}figcaption{color:var(--mute);font-size:14px;margin-top:8px;max-width:90ch}
+svg.dia{width:100%;height:auto;display:block;color:var(--ink)}
+.cake{display:grid;gap:8px}
+.cake .row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;align-items:stretch}
+.cake .lab{font-weight:650;font-size:14px;padding:10px 0}
+.cake .cells{display:flex;flex-wrap:wrap;gap:8px}
+.cake .cells span{flex:1 1 150px;border:1px solid var(--line);background:var(--plane);padding:9px 10px;border-radius:3px;font-size:14px}
+.cake .cells span b{display:block}
+.note{border-left:3px solid var(--ink);padding:6px 14px;margin:14px 0}
+.small{font-size:14px;color:var(--mute)}
+.decide{border:2px solid var(--ink);background:var(--hi);color:var(--hiink);padding:18px 20px;border-radius:4px}
+.decide h2{margin-bottom:8px}
+.decide table th{border-bottom-color:#111}.decide td,.decide th{border-bottom-color:#00000033;color:#111}
+a{color:inherit}
+html{scroll-padding-top:72px}
+.scroll{overflow-x:auto}.scroll a{flex:none}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:650}.stack td:empty{display:none}.cake .row{grid-template-columns:1fr}.cake .lab{padding:4px 0 0}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band"><div class="wrap">
+<h1>ChangeTheWorld → HTTP Virtualization Toolkit: một pipeline, dữ liệu nằm trong project Burp, tự dọn dẹp</h1>
+<p class="lede">Đề xuất thiết kế cho v0.4+ dựa trên source v0.3.0 (commit <code>bb1cbc8</code>), tài liệu trong <code>docs/</code> và kiểm tra <code>javap</code> trên <code>montoya-api-2026.7.jar</code>. Bản 2 (2026-12-11): đã chốt nơi lưu, phạm vi công cụ và các quyết định còn mở. Chưa sửa code.</p>
+</div></header>
+
+<nav class="toc" aria-label="Mục lục"><div class="scroll">
+<a href="#chot">Đã chốt</a><a href="#ket-luan">Kết luận</a><a href="#api">Montoya</a><a href="#kien-truc">Kiến trúc</a><a href="#thu-tu">Thứ tự & xung đột</a><a href="#tool-scope">Phạm vi công cụ</a><a href="#mock">Mock</a><a href="#offline">Offline</a><a href="#luu-tru">Lưu trong project</a><a href="#don-dep">Tự dọn dẹp</a><a href="#cache">Cache</a><a href="#router">Router</a><a href="#profiles">Profiles</a><a href="#bo-sung">Thêm / gộp / bỏ</a><a href="#ui">UI</a><a href="#rui-ro">Rủi ro</a><a href="#lo-trinh">Lộ trình</a><a href="#nguon">Nguồn</a>
+</div></nav>
+
+<section class="band" id="chot"><div class="wrap">
+<div class="decide">
+<h2>Các quyết định đã chốt</h2>
+<table class="stack">
+<thead><tr><th>Câu hỏi</th><th>Quyết định</th><th>Ai chốt</th></tr></thead>
+<tbody>
+<tr><td>Nơi lưu collection</td><td>Trong project Burp (<code>extensionData</code>), body dedupe theo SHA-256 và nén nội bộ; export <code>.ctwbundle</code>/HAR chỉ để chia sẻ</td><td>Bạn</td></tr>
+<tr><td>Phạm vi công cụ</td><td>Router và Replay cho phép mọi tool, <b>mặc định chỉ Proxy</b>; Mock giữ Proxy; Cache cố định Proxy</td><td>Bạn (Mock/Cache: đề xuất)</td></tr>
+<tr><td>Request phụ</td><td>Giữ tuyệt đối “không request phụ”: dùng Hybrid và <i>Allow once</i> thay cho “fetch now”</td><td>Đề xuất</td></tr>
+<tr><td>Cache</td><td>Chỉ RAM, mặc định tắt, hai preset: <i>Chuẩn HTTP</i> và <i>Tài nguyên tĩnh</i>; không có gì để dọn tay</td><td>Đề xuất</td></tr>
+<tr><td>Thứ tự</td><td>Spike → nền móng → Router → Offline → Workspace → Cache</td><td>Đề xuất</td></tr>
+<tr><td>WebSocket/SSE</td><td>Ngoài phạm vi; Strict trả lỗi rõ ràng và ghi vào Missing</td><td>Đề xuất</td></tr>
+<tr><td>Nguyên tắc dùng</td><td>Không bao giờ bắt người dùng tự xoá: dedupe, snapshot tự động có giới hạn, quota tự cắt, GC nền</td><td>Bạn</td></tr>
+</tbody></table>
+</div>
+</div></section>
+
+<section class="band plane" id="ket-luan"><div class="wrap">
+<h2>Kết luận</h2>
+<div class="text">
+<p>Cả năm ý tưởng làm được bằng Montoya 2026.7 <b>mà không cần listener, mock server hay request phụ</b>, nhờ ba cơ chế đã có và đã dùng trong v0.3.0: <code>RequestToBeSentAction.spoof(...)</code>, <code>HttpRequest.withService(...)</code> và cặp callback request/response nối bằng <code>messageId</code>. Thiết kế giữ <b>đúng một <code>HttpHandler</code></b>, biến nó thành pipeline cố định (Route → Mock → Replay → Cache → mạng), quyết định một lần lúc request, lưu một <i>TransactionContext</i> cho chặng response.</p>
+<p>Offline và Mock là cùng một việc “phục vụ response đã lưu”, chỉ khác cách match, nên dùng chung kho và bộ sinh response. Snapshot / Time Machine / Clone / Rollback là một tính năng: collection có phiên bản. Cache có giá trị thấp nhất, làm cuối.</p>
+</div>
+<table class="stack">
+<thead><tr><th>Ý tưởng</th><th>Khả thi</th><th>Giá trị</th><th>Đề xuất</th><th>Cỡ</th></tr></thead>
+<tbody>
+<tr><td>1. Mock Response</td><td><span class="tag go">Đã có</span></td><td>Cao</td><td>Giữ nguyên hành vi; thành stage của pipeline; overlay lên Offline</td><td>S</td></tr>
+<tr><td>2. Offline Application</td><td><span class="tag go">Khả thi</span></td><td>Cao</td><td><span class="tag mvp">MVP</span> Import Proxy history/HAR, Strict/Hybrid, Missing + Allow once</td><td>L–XL</td></tr>
+<tr><td>3. Smart Response Cache</td><td><span class="tag go">Khả thi</span></td><td>Trung bình–thấp</td><td>Làm cuối, RAM, mặc định tắt</td><td>M</td></tr>
+<tr><td>4. HTTP Traffic Router</td><td><span class="tag mod">Cần spike</span></td><td>Cao</td><td><span class="tag mvp">MVP</span> đích, path, header, auth, rewrite response, profile</td><td>M</td></tr>
+<tr><td>5. Profiles & Workspace</td><td><span class="tag go">Khả thi</span></td><td>Cao khi ≥ 2 module</td><td>Preset theo module + Workspace tham chiếu, chuyển nguyên tử</td><td>S–M</td></tr>
+</tbody></table>
+<p class="small">S ≈ vài ngày, M ≈ 1–2 tuần, L ≈ 3–4 tuần, XL ≈ hơn 1 tháng cho một người, chưa gồm kiểm thử Burp thật.</p>
+</div></section>
+
+<section class="band" id="api"><div class="wrap">
+<h2>Montoya 2026.7: đã xác nhận và phải thử trên Burp thật</h2>
+<p class="text">Cột trái kiểm bằng <code>javap</code> (chữ ký có tồn tại). Chữ ký <b>không</b> chứng minh hành vi runtime; cột phải là giả định cho spike P0.</p>
+<div class="grid2">
+<div class="card"><h3>Đã xác nhận (chữ ký API)</h3><ul>
+<li><code>HttpHandler</code> request/response; <code>messageId()</code>, <code>toolSource()</code>, <code>annotations()</code>; <code>ToolType</code> gồm PROXY, REPEATER, INTRUDER, SCANNER, EXTENSIONS, TARGET, SEQUENCER, BURP_AI…</li>
+<li><code>RequestToBeSentAction.continueWith / drop / spoof(response[, annotations])</code>.</li>
+<li><code>HttpRequest.withService</code>, <code>withPath</code>, <code>withMethod</code>, <code>withHeader / withUpdatedHeader / withRemovedHeader</code>, <code>withBody</code>; <code>HttpService.httpService(host, port, secure)</code>.</li>
+<li><code>HttpResponseReceived.initiatingRequest()</code>.</li>
+<li><code>Proxy.history(ProxyHistoryFilter)</code>; <code>ProxyHttpRequestResponse.id() / request() / finalRequest() / response() / originalResponse() / edited() / time() / timingData()</code>.</li>
+<li><code>PersistedObject</code>: child object lồng nhau, <code>setString</code>, <code>setByteArray</code>, <code>setHttpRequestResponse</code>, list; xoá theo key; liệt kê key.</li>
+<li><code>Annotations.withNotes / withHighlightColor</code>.</li>
+<li><code>Project.id()</code>; <code>registerHotKeyHandler</code>, <code>menuBar()</code>, <code>registerSettingsPanel</code>; <code>Comparer</code>; <code>ProxyWebSocketCreation.upgradeRequest()</code>.</li>
+<li><code>Http.sendRequest(req, RequestOptions)</code> có, nhưng không dùng trong pipeline (giữ ràng buộc không request phụ).</li>
+</ul></div>
+<div class="card"><h3>Giả định cần kiểm chứng (spike P0)</h3><ol>
+<li><code>withService(...)</code> thực sự đổi kết nối đi (host, port, https→http); Burp có tự sửa <code>Host</code> không; SNI theo host đích.</li>
+<li>Upstream proxy/SOCKS và hostname resolution overrides áp dụng theo host mới.</li>
+<li>Client HTTP/2 → đích HTTP/1.1 chạy được.</li>
+<li>Proxy history hiển thị request gốc và bản đã sửa; response spoof có trong history.</li>
+<li>Thứ tự giữa Proxy Match &amp; Replace / Intercept và <code>HttpHandler</code>.</li>
+<li>Strict offline HTTPS có chạm DNS/kết nối upstream trước handler không.</li>
+<li><code>spoof</code> và <code>withService</code> hoạt động với Repeater, Intruder, Scanner như với Proxy; Repeater hiển thị response spoof bình thường.</li>
+<li>Handler thấy request upgrade WebSocket; response stream/SSE bị buffer.</li>
+<li><b>Lưu trữ:</b> <code>setByteArray</code> lưu xuống project ngay hay khi lưu project; <code>getByteArray</code> đọc từ đĩa hay giữ trong RAM; hiệu năng với hàng chục nghìn key và vài trăm MB; dữ liệu có sống sót khi Burp crash.</li>
+<li><code>Proxy.history()</code> trả cả danh sách: bộ nhớ khi history rất lớn.</li>
+</ol></div>
+</div>
+<div class="note"><b>Kết quả spike P0 (2026-12-11, Burp 2026.11.3, chi tiết trong <code>docs/SPIKE_P0_RESULTS.md</code>):</b>
+<ul>
+<li><b>Đúng:</b> <code>withService</code> đổi đích thật (kể cả https→http, TLS, đổi path); SNI theo host đích, cert tự ký được chấp nhận; hostname override và upstream proxy áp theo host mới; client HTTP/2 → đích HTTP/1.1 chạy; Match &amp; Replace chạy trước handler; route/spoof chạy với tool EXTENSIONS; upgrade WebSocket route được; spoof không kết nối upstream (cổng đóng, IP chết đều trả trong ~16 ms); <code>Proxy.history()</code> 2.000 mục trong 2 ms; ghi 62 MiB <code>ByteArray</code> trong 222 ms, không tăng heap.</li>
+<li><b>Sai, phải đổi thiết kế:</b> (1) Burp <b>phân giải DNS trước handler</b> — host không phân giải được thì handler không chạy, nên “Go offline” phải tự thêm hostname override cho các host của collection và gỡ đúng những mục đã thêm khi “Back online”. (2) Burp <b>không tự sửa <code>Host</code></b>. (3) Proxy history <b>vẫn hiện host gốc</b> với request đã route — chỉ annotation cho biết. (4) Response <code>text/event-stream</code> <b>không qua callback response</b> — không ghi/thay được.</li>
+<li><b>Còn chờ (cần Burp Pro GUI):</b> độ bền dữ liệu project qua restart và crash; Repeater/Intruder/Scanner.</li>
+</ul></div>
+</div></section>
+
+<section class="band plane" id="kien-truc"><div class="wrap">
+<h2>Kiến trúc: một handler, một pipeline cố định, một context cho mỗi giao dịch</h2>
+<figure>
+<svg class="dia" viewBox="0 0 1120 470" role="img" aria-label="Pipeline: request đi qua Guard, Route resolve, Mock, Replay, Cache, Route apply rồi tới upstream; Mock, Replay và Cache có thể trả spoof ngay; response đi ngược qua Record, Cache merge, Reverse rewrite, Mock overlay, Annotate về client.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.4">
+<rect x="10" y="50" width="100" height="330" rx="4"/>
+<rect x="1010" y="50" width="100" height="330" rx="4"/>
+<rect x="140" y="50" width="110" height="60" rx="4"/>
+<rect x="270" y="50" width="110" height="60" rx="4"/>
+<rect x="400" y="50" width="110" height="60" rx="4"/>
+<rect x="530" y="50" width="110" height="60" rx="4"/>
+<rect x="660" y="50" width="110" height="60" rx="4"/>
+<rect x="790" y="50" width="190" height="60" rx="4"/>
+<rect x="790" y="320" width="190" height="60" rx="4"/>
+<rect x="660" y="320" width="110" height="60" rx="4"/>
+<rect x="530" y="320" width="110" height="60" rx="4"/>
+<rect x="400" y="320" width="110" height="60" rx="4"/>
+<rect x="140" y="320" width="240" height="60" rx="4"/>
+</g>
+<rect x="270" y="185" width="500" height="54" rx="4" fill="#ffe600" stroke="#111"/>
+<g fill="currentColor" font-size="13" text-anchor="middle">
+<text x="60" y="210" font-weight="700">Client</text><text x="60" y="228" font-size="11">tool đã bật</text>
+<text x="1060" y="210" font-weight="700">Upstream</text><text x="1060" y="228" font-size="11">server thật</text>
+<text x="195" y="77" font-weight="700">Guard</text><text x="195" y="94" font-size="11">tool scope, snapshot</text>
+<text x="325" y="77" font-weight="700">Route resolve</text><text x="325" y="94" font-size="11">tính đích T</text>
+<text x="455" y="77" font-weight="700">Mock</text><text x="455" y="94" font-size="11">rule có thứ tự</text>
+<text x="585" y="77" font-weight="700">Replay</text><text x="585" y="94" font-size="11">index theo key</text>
+<text x="715" y="77" font-weight="700">Cache</text><text x="715" y="94" font-size="11">RFC 9111</text>
+<text x="885" y="77" font-weight="700">Route apply</text><text x="885" y="94" font-size="11">withService, header, auth</text>
+<text x="885" y="347" font-weight="700">Record</text><text x="885" y="364" font-size="11">lưu response thô</text>
+<text x="715" y="347" font-weight="700">Cache merge</text><text x="715" y="364" font-size="11">store / 304</text>
+<text x="585" y="347" font-weight="700">Reverse rewrite</text><text x="585" y="364" font-size="11">Location, Cookie</text>
+<text x="455" y="347" font-weight="700">Mock overlay</text><text x="455" y="364" font-size="11">thay body</text>
+<text x="260" y="347" font-weight="700">Annotate + Trace</text><text x="260" y="364" font-size="11">note/màu trong history</text>
+<text x="520" y="208" font-weight="700" fill="#111">spoof() — response cục bộ, không gọi upstream</text>
+<text x="520" y="226" font-size="11" fill="#111">vẫn đi qua Reverse rewrite + Mock overlay trước khi trả</text>
+<text x="560" y="30" font-size="12">Chặng request (quyết định một lần, snapshot bất biến)</text>
+<text x="560" y="420" font-size="12">Chặng response (tra TransactionContext theo messageId, dùng một lần)</text>
+</g>
+<g stroke="currentColor" stroke-width="1.4" fill="none" marker-end="url(#ar)">
+<line x1="110" y1="80" x2="138" y2="80"/><line x1="250" y1="80" x2="268" y2="80"/><line x1="380" y1="80" x2="398" y2="80"/><line x1="510" y1="80" x2="528" y2="80"/><line x1="640" y1="80" x2="658" y2="80"/><line x1="770" y1="80" x2="788" y2="80"/><line x1="980" y1="80" x2="1008" y2="80"/>
+<line x1="1010" y1="350" x2="982" y2="350"/><line x1="790" y1="350" x2="772" y2="350"/><line x1="660" y1="350" x2="642" y2="350"/><line x1="530" y1="350" x2="512" y2="350"/><line x1="400" y1="350" x2="382" y2="350"/><line x1="140" y1="350" x2="112" y2="350"/>
+<line x1="455" y1="110" x2="455" y2="183"/><line x1="585" y1="110" x2="585" y2="183"/><line x1="715" y1="110" x2="715" y2="183"/>
+<line x1="270" y1="212" x2="112" y2="212"/>
+</g>
+<g fill="currentColor" font-size="11"><text x="460" y="150">serve</text><text x="590" y="150">hit / strict miss</text><text x="720" y="150">fresh</text></g>
+<g stroke="currentColor" stroke-dasharray="5 4" fill="none" marker-end="url(#ar)"><path d="M885 110 V318"/></g>
+<text x="893" y="230" font-size="11" fill="currentColor">TransactionContext</text><text x="893" y="245" font-size="11" fill="currentColor">[messageId]</text>
+</svg>
+<figcaption>Mọi module là một stage trong cùng một <code>HttpHandler</code>. Guard bỏ qua stage nào không bật cho tool phát ra request. Ba stage có thể kết thúc giao dịch bằng spoof (dải vàng); chặng response chỉ làm những gì context đã ghi lúc request.</figcaption>
+</figure>
+
+<h3>Phân lớp module và thành phần dùng chung</h3>
+<div class="cake">
+<div class="row"><div class="lab">Giao diện</div><div class="cells"><span><b>Mock rules</b>MainPanel hiện tại</span><span><b>Collections</b>Explorer, Missing, Snapshot, Diff</span><span><b>Router</b>route profile, thử URL</span><span><b>Cache</b>trạng thái, purge</span><span><b>Workspace bar</b>profile, đèn module, Trace</span></div></div>
+<div class="row"><div class="lab">Engine module</div><div class="cells"><span><b>RuleEngine</b>(có sẵn)</span><span><b>ReplayIndex</b>key → exchanges</span><span><b>RouteTable</b>rule → plan</span><span><b>CacheIndex</b>key + Vary → entry</span></div></div>
+<div class="row"><div class="lab">Lõi dùng chung</div><div class="cells"><span><b>RequestMatcher</b>tách từ <code>Rule.Compiled</code></span><span><b>ResponseFactory</b>từ <code>Content</code> + <code>ResponseOverrides</code></span><span><b>RequestKey</b>chuẩn hoá query/body</span><span><b>BodyCodec</b>mở rộng <code>BodyDecoder</code></span><span><b>TransactionStore</b>tổng quát <code>PendingOverrides</code></span><span><b>Trace</b>mở rộng <code>Diagnostics</code></span><span><b>Housekeeper</b>GC, quota, retention</span></div></div>
+<div class="row"><div class="lab">Lưu trữ</div><div class="cells"><span><b>extensionData: config</b>key <code>changetheworld.config.v1</code>, schema 4</span><span><b>extensionData: collections</b>child object, ghi từng exchange/blob</span><span><b>RAM</b>index, LRU body nóng, cache</span></div></div>
+</div>
+<p class="small">Ánh xạ code: <code>OverrideHttpHandler</code> → <code>PipelineHandler</code>; <code>PendingOverrides</code> → <code>TransactionStore</code> (giữ 512 mục / 64 MiB / 10 phút); <code>Workspace</code> giữ worker, thêm hàng đợi “bulk” để import lớn không chặn lưu rule. Package: <code>core</code>, <code>mock</code>, <code>replay</code>, <code>cache</code>, <code>route</code>, <code>profile</code>, <code>ui</code>.</p>
+</div></section>
+
+<section class="band" id="thu-tu"><div class="wrap">
+<h2>Thứ tự xử lý và xung đột: ý định tường minh thắng, dữ liệu thật đi sau</h2>
+<p class="text"><b>Mock &gt; Replay &gt; Cache &gt; mạng</b>. Router không “thắng” ai — nó quyết định <i>mạng ở đâu</i>: tính sớm để Cache và Record biết đích thật, áp dụng lên request ở cuối. Rule Mock vẫn viết theo URL client thấy, không vỡ thói quen hiện tại.</p>
+<table class="stack">
+<thead><tr><th>Tình huống</th><th>Quy tắc</th><th>Lý do</th></tr></thead>
+<tbody>
+<tr><td>Mock Immediate khớp</td><td>Spoof ngay; các stage khác bỏ qua</td><td>Giữ nguyên v0.3.0</td></tr>
+<tr><td>Mock Upstream khớp</td><td>Ghi overlay; response nền lấy từ Replay → Cache → mạng rồi thay body</td><td>“Offline + Mock”: sửa response trong app offline mà không đụng bản ghi</td></tr>
+<tr><td>Replay hit</td><td>Spoof bản ghi; Cache không được hỏi</td><td>Offline phải tất định</td></tr>
+<tr><td>Replay miss, Strict</td><td>504 cục bộ <code>no-store</code> + ghi Missing</td><td>Không rò ra mạng</td></tr>
+<tr><td>Replay miss, Hybrid</td><td>Đi tiếp Cache → Router → mạng, ghi lại nếu bật</td><td>Fallback do chọn chế độ, không ngầm</td></tr>
+<tr><td>Cache stale có validator</td><td>Thêm <code>If-None-Match/If-Modified-Since</code>; 304 → trả entry đã cập nhật</td><td>Dùng lại cơ chế upstream replace hiện có</td></tr>
+<tr><td>Response do CTW sinh ra</td><td>Không Record, không Cache</td><td>Không ghi mock thành dữ liệu thật</td></tr>
+<tr><td>Đổi profile khi request đang bay</td><td>Request giữ snapshot lúc gửi</td><td>Quyết định một lần</td></tr>
+</tbody></table>
+<div class="note"><b>Nguyên tắc dữ liệu:</b> lưu response thô từ upstream (đúng byte và <code>Content-Encoding</code>); mọi biến đổi hướng client chỉ áp dụng lúc phục vụ. Đổi Router profile không làm hỏng dữ liệu đã ghi, Brotli không cần giải nén để replay.</div>
+<p class="text"><b>Decision Trace</b>: mỗi giao dịch ghi stage nào quyết, vì sao, key và entry nào — vào activity và vào <code>Annotations</code> (note như <code>CTW replay shop s=3 #812</code>, màu theo module). Rule tester mở rộng thành <b>Pipeline tester</b>.</p>
+</div></section>
+
+<section class="band plane" id="tool-scope"><div class="wrap">
+<h2>Phạm vi công cụ: bật theo module, mặc định Proxy</h2>
+<table class="stack">
+<thead><tr><th>Module</th><th>Mặc định</th><th>Cho phép bật thêm</th><th>Ghi chú</th></tr></thead>
+<tbody>
+<tr><td>Router</td><td>Proxy</td><td>Mọi tool (Repeater, Intruder, Scanner, Extensions, Target, Sequencer…)</td><td>Hữu ích nhất: scan/Intruder thẳng vào DEV/UAT bằng cùng profile</td></tr>
+<tr><td>Replay</td><td>Proxy</td><td>Mọi tool</td><td>Bật cho Scanner/Intruder sẽ hiện cảnh báo một lần: kết quả quét trên response đã ghi không phản ánh server</td></tr>
+<tr><td>Record (nguồn ghi)</td><td>Proxy</td><td>Repeater</td><td>Không ghi từ Scanner/Intruder để collection không bị rác hàng nghìn request</td></tr>
+<tr><td>Mock</td><td>Proxy</td><td>— (giữ như hiện tại)</td><td>Có thể mở sau bằng cùng cơ chế nếu cần</td></tr>
+<tr><td>Cache</td><td>Proxy (cố định)</td><td>—</td><td>Cache cho tool kiểm thử chủ động sẽ làm sai kết quả</td></tr>
+</tbody></table>
+<ul class="text">
+<li>Lưu trong Workspace Profile dưới dạng tập <code>ToolType</code>; Guard kiểm <code>toolSource().isFromTool(...)</code> theo từng stage.</li>
+<li>Khi Router/Replay bật cho tool ngoài Proxy, thanh Workspace hiện chip như <b>Route: Proxy + Repeater</b> để không quên, và response được ghi chú trong annotations.</li>
+<li>Thay đổi này nới ràng buộc “Proxy-only” trong <code>CLAUDE.md</code>/<code>ARCHITECTURE.md</code>: cập nhật tài liệu cùng lúc triển khai, giữ mặc định Proxy.</li>
+</ul>
+</div></section>
+
+<section class="band" id="mock"><div class="wrap">
+<h2>1. Mock Response: giữ nguyên, tách thành stage, ba cải tiến nhỏ</h2>
+<div class="grid2">
+<div><ul>
+<li>Rule schema 3, hai chế độ, chính sách lỗi (Immediate → 502 cục bộ, Upstream → fail-open) giữ nguyên; config chuyển vào nhánh <code>mock</code> của schema 4, migrate tự động.</li>
+<li><code>RequestMatcher</code> tách khỏi <code>Rule.Compiled</code> để Router và scope của Collection dùng chung ngôn ngữ match (host/path mode, condition, scope gate, regex deadline 50 ms).</li>
+<li>Nút <i>Promote to mock</i> trong Explorer và <i>Save to collection</i> trên rule.</li>
+</ul></div>
+<div><ul>
+<li><b>Overlay</b> trên response nền bất kỳ — có sẵn nhờ pipeline.</li>
+<li><b>Fault &amp; latency</b>: trễ, status lỗi, drop; trễ có trần ≤ 30 s và dùng chung permit vì giữ thread callback của Burp.</li>
+<li><b>Template an toàn</b> không script: <code>{{request.path[2]}}</code>, query, header, <code>{{now}}</code>. Scenario (lần 1 → A, lần 2 → B) làm sau.</li>
+</ul></div>
+</div>
+</div></section>
+
+<section class="band plane" id="offline"><div class="wrap">
+<h2>2. Offline Application: collection có phiên bản, tra theo request key</h2>
+<h3>Bốn chế độ là tổ hợp “khi có bản ghi”, “khi thiếu”, “ghi lại”</h3>
+<table class="stack">
+<thead><tr><th>Chế độ</th><th>Có bản ghi</th><th>Thiếu</th><th>Ghi lại</th><th>Dùng khi</th></tr></thead>
+<tbody>
+<tr><td>Strict Offline</td><td>Phục vụ bản ghi</td><td>504 cục bộ + Missing</td><td>Không</td><td>Backend chết, demo, phân tích tất định</td></tr>
+<tr><td>Hybrid</td><td>Phục vụ bản ghi</td><td>Đi mạng</td><td>Có (mặc định)</td><td>Bổ sung dần</td></tr>
+<tr><td>Record</td><td>Đi mạng</td><td>Đi mạng</td><td>Phiên bản mới nếu khác</td><td>Lần chụp đầu</td></tr>
+<tr><td>Refresh</td><td>Đi mạng</td><td>Đi mạng</td><td>Cập nhật head (snapshot tự động trước)</td><td>Server đã đổi</td></tr>
+</tbody></table>
+<p class="small">Giống record mode của VCR, Polly.js và Hoverfly. Hai nút tắt trên thanh Workspace: <b>Go offline</b> (Strict) và <b>Back online</b> (trả chế độ trước đó). Theo spike, Go offline đồng thời thêm hostname override (→ 127.0.0.1) cho các host của collection để Burp không dừng ở lỗi “Unknown host”, và Back online chỉ gỡ những mục CTW đã thêm.</p>
+
+<div class="grid2">
+<div>
+<h3>Nguồn dữ liệu</h3>
+<ol>
+<li><b>Import từ Proxy history</b> trên worker: mặc định theo Target scope, nếu chưa có scope thì theo các host đang chọn. Lấy <code>originalResponse()</code>, bỏ mục do CTW spoof.</li>
+<li><b>Import HAR 1.2</b> từ DevTools, Charles, mitmproxy.</li>
+<li><b>Record live</b> ở chặng response, có <code>initiatingRequest()</code> và đích sau route.</li>
+<li>Thủ công trong Explorer: tạo/sửa exchange, kéo file vào.</li>
+</ol>
+<h3>Missing Resource Detector</h3>
+<p>Miss gộp theo key, đếm, nhớ Referer đầu tiên. Hành động: <b>Allow once</b> (request kế tiếp có key đó được đi mạng và ghi lại — không tạo request phụ), <b>Map to existing</b>, <b>Create mock</b>. Mục tự biến mất khi đã được phục vụ.</p>
+</div>
+<div>
+<h3>Matching request → response</h3>
+<ol>
+<li><b>Key chính xác</b>: method + scheme + host + port + path + query sắp xếp + fingerprint body.</li>
+<li><b>Match profile</b> theo origin: bỏ tham số biến động, JSON path (<code>$.timestamp</code>), form sắp xếp, GraphQL theo <code>operationName</code> + hash query + biến, multipart theo tên field + hash file.</li>
+<li><b>Tự gợi ý</b>: tham số đổi giá trị ở mọi lần ghi cùng path (timestamp, nonce) được đánh dấu bỏ qua tự động, hiện thành chip có thể gỡ.</li>
+<li><b>Fallback mờ</b> chỉ khi đúng một ứng viên; trace ghi “fuzzy”.</li>
+<li>Nhiều ứng viên: <i>mới nhất</i> (mặc định), <i>tuần tự</i>, <i>đầu tiên</i>.</li>
+<li>Header không vào key, trừ danh sách trắng (<code>Accept</code>, <code>Content-Type</code>, header phiên bản API); danh tính (hash <code>Authorization</code>) tuỳ chọn.</li>
+</ol>
+</div>
+</div>
+
+<h3>Vấn đề khi vận hành offline</h3>
+<table class="stack">
+<thead><tr><th>Vấn đề</th><th>Biểu hiện</th><th>Xử lý</th></tr></thead>
+<tbody>
+<tr><td>Giá trị động</td><td>Timestamp, nonce, chữ ký, CSRF</td><td>Match profile + tự gợi ý tham số biến động</td></tr>
+<tr><td>Thời gian</td><td>JWT <code>exp</code>, cookie hết hạn, client so <code>Date</code></td><td>Tuỳ chọn viết lại <code>Date/Expires/Last-Modified</code>; JWT đã ký không sửa được — ghi rõ</td></tr>
+<tr><td>Cache trình duyệt</td><td>Lẫn response khi đổi snapshot</td><td>Mặc định phục vụ với <code>Cache-Control: no-store</code></td></tr>
+<tr><td>Trạng thái</td><td>POST tạo dữ liệu, GET sau phải thấy</td><td>Chế độ tuần tự; scenario cho luồng quan trọng</td></tr>
+<tr><td>Endpoint chung</td><td>GraphQL/JSON-RPC</td><td>Fingerprint theo operation</td></tr>
+<tr><td>CORS preflight</td><td>Thiếu <code>OPTIONS</code></td><td>Ghi cả preflight; tự sinh preflight cho origin trong collection</td></tr>
+<tr><td>Nén</td><td>Brotli không giải nén bằng Java chuẩn</td><td>Replay byte thô; khi Record ép <code>Accept-Encoding: gzip, deflate</code> để xem/diff được</td></tr>
+<tr><td>Range / media</td><td><code>Range</code></td><td>MVP trả 200 đầy đủ; 206 sau</td></tr>
+<tr><td>WebSocket, SSE</td><td>Không replay được; spike xác nhận SSE không qua callback response</td><td>Ngoài phạm vi; ghi “streamed, không capture”; lỗi rõ ràng trong Missing</td></tr>
+<tr><td>DNS khi offline</td><td>Host không phân giải được → Burp trả “Unknown host” trước handler</td><td>Go offline tự thêm hostname override cho host của collection</td></tr>
+<tr><td>Service worker</td><td>Request không tới Burp</td><td>Hướng dẫn bypass; đánh dấu origin có SW</td></tr>
+<tr><td>Bên thứ ba</td><td>Analytics, CDN, IdP</td><td>Strict: host ngoài collection trả 204 thay vì treo</td></tr>
+<tr><td>Dữ liệu nhạy cảm</td><td>Token, cookie, PII nằm trong project</td><td>Redaction khi export; project Burp vốn đã chứa các dữ liệu này</td></tr>
+</tbody></table>
+<p class="text"><b>Snapshot Diff</b>: so hai snapshot theo key → thêm / mất / đổi (status, header, hash body); JSON diff cấu trúc, còn lại gửi cặp sang <code>Comparer</code>. <b>Local Development Workspace</b>: <i>Open in editor</i> ghi body ra thư mục chọn sẵn, exchange chuyển sang đọc file mỗi lần hit (như Local File override); <i>Absorb</i> đưa file trở lại project. File mất → tự dùng bản trong project và cảnh báo, không lỗi.</p>
+</div></section>
+
+<section class="band" id="luu-tru"><div class="wrap">
+<h2>Lưu collection trong project Burp: ghi từng phần, dedupe, nén</h2>
+<div class="grid2">
+<div>
+<pre><code>extensionData
+├─ "changetheworld.config.v1"   string  config schema 4 (không chứa body)
+└─ ctw.c.&lt;collectionId&gt;          child
+   ├─ "meta"      string  tên, origins, match profile, snapshot list, thống kê
+   ├─ ex          child   key = exchangeId → JSON: request key, client view,
+   │                      đích, status, headers, bodyHash, reqBodyHash,
+   │                      nguồn, thời gian, lastSeen, file-backed?
+   ├─ blob        child   key = sha256 → ByteArray (nén nội bộ nếu có lợi)
+   └─ snap        child   key = snapshotId → JSON danh sách exchangeId</code></pre>
+</div>
+<div><ul>
+<li><b>Ghi từng phần</b>: thêm một exchange = một <code>setString</code> + có thể một <code>setByteArray</code>; không ghi lại cả collection (tránh giới hạn ~32 MiB của config JSON hiện tại). Ghi theo lô trên worker.</li>
+<li><b>Dedupe</b> theo SHA-256: cùng file JS ở nhiều URL/phiên bản chỉ lưu một lần; snapshot/clone chỉ là danh sách id.</li>
+<li><b>Nén nội bộ</b>: body identity dạng text được gzip trước khi lưu (cờ trong metadata), body đã nén giữ nguyên. Phần lớn API JSON/JS giảm 3–10 lần.</li>
+<li><b>Khởi động</b>: chỉ đọc <code>meta</code> và <code>ex</code> để dựng index RAM; body đọc khi cần qua LRU 64 MiB.</li>
+<li><b>Trùng với Proxy history</b>: không tham chiếu dòng history (người dùng xoá history là mất); bản sao đã dedupe + nén nhỏ hơn đáng kể so với history gốc, nên dọn history cũ sau khi import sẽ giảm dung lượng project.</li>
+<li>Export <code>.ctwbundle</code> (zip) và HAR chỉ để chuyển giữa project/người khác.</li>
+<li>Hiệu năng và độ bền của <code>PersistedObject</code> với dữ liệu lớn là giả định số 9 trong spike; nếu không đạt, phương án dự phòng là thư mục cạnh project.</li>
+</ul></div>
+</div>
+</div></section>
+
+<section class="band plane" id="don-dep"><div class="wrap">
+<h2>Tự dọn dẹp: người dùng không phải xoá tay</h2>
+<table class="stack">
+<thead><tr><th>Cơ chế</th><th>Hoạt động</th><th>Người dùng thấy gì</th></tr></thead>
+<tbody>
+<tr><td>Dedupe khi ghi</td><td>Cùng key + cùng hash response → chỉ cập nhật <code>lastSeen</code>, không tạo phiên bản</td><td>Không có bản ghi trùng</td></tr>
+<tr><td>Lọc nhiễu</td><td>Mặc định chỉ ghi host trong scope; không ghi từ Scanner/Intruder; bỏ response do CTW sinh</td><td>Collection gọn ngay từ đầu</td></tr>
+<tr><td>Snapshot tự động</td><td>Trước Refresh, import ghi đè, sửa hàng loạt, rollback; giữ 10 bản gần nhất, bản đặt tên/ghim giữ mãi</td><td>Luôn có Undo, không tích tụ</td></tr>
+<tr><td>GC blob</td><td>Mark-sweep nền sau khi cắt snapshot/phiên bản; chạy khi rảnh</td><td>Không có thao tác</td></tr>
+<tr><td>Quota</td><td>Mặc định 512 MiB/project (chỉnh được); vượt thì cắt snapshot tự động và phiên bản cũ không ghim, không bao giờ cắt head hay bản ghim</td><td>Thanh dung lượng + một thông báo khi đã cắt</td></tr>
+<tr><td>Missing list</td><td>Tự xoá mục đã được phục vụ; tối đa 1000 mục, cũ nhất rơi ra</td><td>Danh sách luôn là việc còn lại</td></tr>
+<tr><td>Cache</td><td>Chỉ RAM, LRU 256 MiB, phân vùng theo đích; mất khi unload</td><td>Không có gì để dọn</td></tr>
+<tr><td>Trace/activity</td><td>Vòng 300 sự kiện (như hiện tại)</td><td>—</td></tr>
+</tbody></table>
+<p class="text">Vẫn có nút xoá/purge cho người muốn chủ động, nhưng không luồng nào phụ thuộc vào việc bấm chúng.</p>
+</div></section>
+
+<section class="band" id="cache"><div class="wrap">
+<h2>3. Smart Response Cache: RAM, mặc định tắt, hai preset</h2>
+<div class="grid2">
+<div class="card"><h3>Khác Offline ở đâu</h3>
+<table><thead><tr><th></th><th>Cache</th><th>Offline</th></tr></thead><tbody>
+<tr><td>Nguồn sự thật</td><td>Server</td><td>Collection</td></tr>
+<tr><td>Mục tiêu</td><td>Nhanh hơn, ngữ nghĩa không đổi</td><td>Tất định, không cần server</td></tr>
+<tr><td>Hết hạn</td><td>Theo header</td><td>Không, trừ Refresh</td></tr>
+<tr><td>Method</td><td>GET/HEAD</td><td>Mọi method</td></tr>
+<tr><td>Lưu</td><td>RAM, theo phiên</td><td>Project</td></tr>
+</tbody></table>
+<p>Dùng chung <code>RequestKey</code>, <code>ResponseFactory</code>, Explorer (lọc nguồn “cache”), Trace.</p>
+</div>
+<div class="card"><h3>Hai preset</h3><ul>
+<li><b>Chuẩn HTTP</b> (RFC 9111, shared cache): <code>private</code>/<code>no-store</code>/<code>s-maxage</code>; không lưu khi có <code>Authorization</code> trừ <code>public</code>/<code>s-maxage</code>/<code>must-revalidate</code>; freshness <code>s-maxage</code> &gt; <code>max-age</code> &gt; <code>Expires − Date</code> &gt; heuristic 10% có trần; <code>Age</code>; <code>Vary</code>; revalidation 304; invalidation sau method không an toàn; <code>stale-if-error</code>; không <code>stale-while-revalidate</code> (cần request nền).</li>
+<li><b>Tài nguyên tĩnh</b>: js/css/ảnh/font giữ 10 phút dù server nói <code>no-cache</code>; không áp dụng cho HTML/API. Luôn tô màu trong Proxy history.</li>
+<li>Reload cứng của trình duyệt (<code>no-cache</code>, <code>max-age=0</code>) bỏ qua cache — mặc định bật, để khi cần xem bản thật chỉ cần Ctrl+F5.</li>
+</ul></div>
+</div>
+<p class="text"><b>Không dùng nhầm giữa môi trường/phiên</b>: khoá = <code>project.id</code> + đích sau route + fingerprint danh tính (hash cookie phiên/<code>Authorization</code>) + method + URL đã route + header theo <code>Vary</code>. Đổi Router PROD → DEV tự tách cache.</p>
+</div></section>
+
+<section class="band plane" id="router"><div class="wrap">
+<h2>4. HTTP Traffic Router: <code>withService</code> + rewrite, dựa vào HTTP stack của Burp</h2>
+<div class="grid2">
+<div>
+<h3>Route rule</h3>
+<ul>
+<li><b>Match</b>: <code>RequestMatcher</code> chung.</li>
+<li><b>Đích</b>: scheme/host/port, biến môi trường (<code>${API_HOST}</code>).</li>
+<li><b>Path</b>: strip/add/replace prefix, regex có nhóm (<code>^/api/v1/(.*)</code> → <code>/v2/$1</code>).</li>
+<li><b>Query/header</b>: set/add/remove; <code>Host</code>: theo đích (mặc định) / giữ gốc / tuỳ chỉnh; <code>Origin</code>/<code>Referer</code> viết lại.</li>
+<li><b>Auth</b> khi đổi môi trường: <b>strip (mặc định)</b> / forward / thay bằng credential của môi trường; ánh xạ tên cookie.</li>
+<li><b>Response rewrite</b> (bật sẵn khi đổi host): <code>Location</code>, <code>Content-Location</code>, <code>Refresh</code>, <code>Link</code>, <code>Set-Cookie</code> Domain/Secure, <code>Access-Control-Allow-Origin</code>; thay URL trong body text là tuỳ chọn có giới hạn kích thước.</li>
+<li>Rule đầu tiên khớp thắng; ô <i>Thử URL</i> cho thấy đích và header sau route.</li>
+</ul>
+</div>
+<div>
+<h3>Không xây lại thứ Burp đã có</h3>
+<table class="stack"><thead><tr><th>Nhu cầu</th><th>Burp có sẵn</th><th>Router thêm</th></tr></thead><tbody>
+<tr><td>Cùng hostname, khác IP</td><td>Hostname resolution overrides</td><td>Chỉ hướng dẫn, không tự ghi setting</td></tr>
+<tr><td>Cả listener sang một host</td><td>Listener → Request handling → Redirect</td><td>Theo path/điều kiện</td></tr>
+<tr><td>Sửa header/body regex</td><td>Proxy Match &amp; Replace</td><td>Gắn với route, profile, trace</td></tr>
+<tr><td>Chuỗi proxy</td><td>Upstream proxy servers</td><td>Không làm</td></tr>
+</tbody></table>
+<ul>
+<li>Chặn vòng lặp: cấm đích trùng listener của Burp; cảnh báo đích ngoài scope.</li>
+<li>Cert tự ký của DEV phụ thuộc thiết lập TLS upstream của Burp (cần kiểm).</li>
+<li>Route request upgrade WebSocket: giả định cần kiểm.</li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="profiles"><div class="wrap">
+<h2>5. Profiles &amp; Workspace: preset theo module, Workspace chỉ tham chiếu</h2>
+<div class="grid2">
+<div><pre><code>{
+  "schema": 4,
+  "activeWorkspace": "shop-uat",
+  "mock":   { "sets": { "default": [ …rules schema 3… ] } },
+  "router": { "profiles": { "uat": { "vars": {"API":"api.uat.example"},
+                                     "routes": […] } } },
+  "replay": { "collections": ["shop"] },
+  "cache":  { "preset": "http" },
+  "workspaces": {
+    "shop-uat": {
+      "mock":   {"on": true, "set": "default"},
+      "router": {"on": true, "profile": "uat",
+                 "tools": ["PROXY", "REPEATER"]},
+      "replay": {"on": true, "collection": "shop",
+                 "snapshot": "head", "mode": "HYBRID",
+                 "tools": ["PROXY"]},
+      "cache":  {"on": false}
+    }
+  }
+}</code></pre></div>
+<div><ul>
+<li>Preset đặt tên theo module; Workspace Profile chỉ là tổ hợp (bật/tắt, preset, tool scope). Không kế thừa nhiều tầng.</li>
+<li>Chuyển profile = biên dịch thành <b>một snapshot bất biến</b>, publish một lần; request đang bay giữ snapshot cũ.</li>
+<li>Chuyển nhanh: combo trên thanh Workspace, menu Burp, hotkey.</li>
+<li>Lưu trong project. Dùng lại giữa các project: export/import file JSON, không dùng global preferences.</li>
+<li>Trường bí mật (credential môi trường) che trong UI, không export mặc định.</li>
+<li>Project mới: tự có profile <i>Default</i> = cấu hình hiện tại, nên người không dùng profile không thấy khác biệt.</li>
+</ul></div>
+</div>
+</div></section>
+
+<section class="band plane" id="bo-sung"><div class="wrap">
+<h2>Thêm, gộp, bỏ</h2>
+<div class="grid2">
+<div class="card"><h3>Thêm</h3><ul>
+<li>Decision Trace + đánh dấu Proxy history.</li>
+<li>Pipeline tester.</li>
+<li>HAR import/export, redaction khi export.</li>
+<li>Allow once cho miss.</li>
+<li>Coverage: exchange nào đã/chưa dùng trong phiên offline.</li>
+<li>Tự gợi ý tham số biến động.</li>
+<li>Fault/latency, template an toàn, scenario.</li>
+</ul></div>
+<div class="card"><h3>Gộp</h3><ul>
+<li>Snapshot + Time Machine + Clone + Rollback → Versioned Collection.</li>
+<li>Record + Import history + HAR → Capture nhiều nguồn.</li>
+<li>Refresh → một dòng trong ma trận chế độ.</li>
+<li>Resource Explorer → một Explorer cho collection, cache, mock.</li>
+<li>Local Dev Workspace → tổng quát Local File override.</li>
+</ul></div>
+<div class="card"><h3>Không làm</h3><ul>
+<li><code>stale-while-revalidate</code>, prefetch, “fetch now” bằng <code>sendRequest</code>.</li>
+<li>Backend có logic bằng script.</li>
+<li>Replay WebSocket/SSE.</li>
+<li>Tự ghi setting mạng của Burp, trừ hostname override do Go offline thêm và gỡ (spike cho thấy bắt buộc).</li>
+<li>Tham chiếu dòng Proxy history thay cho bản sao.</li>
+</ul></div>
+</div>
+</div></section>
+
+<section class="band" id="ui"><div class="wrap">
+<h2>UI/UX</h2>
+<div class="grid2">
+<div><ul>
+<li><b>Thanh Workspace</b>: profile, đèn từng module (Mock • Route UAT • Replay HYBRID • Cache off), chip tool scope, nút <b>Go offline / Back online</b>, Trace.</li>
+<li>Tab con: <b>Mock</b> (không đổi) · <b>Collections</b> (cây origin/path, bảng exchange, editor gốc của Burp, Missing, Snapshots, Diff, thanh dung lượng) · <b>Router</b> · <b>Cache</b> · <b>Trace</b>.</li>
+<li>Context menu Proxy history: <i>Add to collection</i>, <i>Route this host to…</i>, <i>Create mock</i>, <i>Explain pipeline</i>.</li>
+</ul></div>
+<div><ul>
+<li><b>Luồng “Capture app” 3 bước</b>: chọn host/scope → import từ history (xem trước số lượng, dung lượng sau nén) → chọn chế độ. Mặc định hợp lý để bấm Next là chạy.</li>
+<li>Mọi thao tác phá dữ liệu có snapshot tự động và Undo thay cho hộp thoại xác nhận liên tục.</li>
+<li><code>MainPanel</code> 1483 dòng: tách panel theo module trước khi thêm UI.</li>
+</ul></div>
+</div>
+</div></section>
+
+<section class="band plane" id="rui-ro"><div class="wrap">
+<h2>Rủi ro kỹ thuật</h2>
+<table class="stack">
+<thead><tr><th>Rủi ro</th><th>Mức</th><th>Giảm thiểu</th></tr></thead>
+<tbody>
+<tr><td>Hành vi runtime của <code>withService</code> khác giả định</td><td><span class="tag go">Thấp</span></td><td>Spike xác nhận; Router tự đặt <code>Host</code>, ghi annotation vì history hiện host gốc</td></tr>
+<tr><td><code>PersistedObject</code> chậm/tốn RAM với collection lớn</td><td><span class="tag mod">TB</span></td><td>Spike đo; quota; nén; dự phòng thư mục cạnh project</td></tr>
+<tr><td>Replay/Router cho Scanner, Intruder làm sai kết quả</td><td><span class="tag mod">TB</span></td><td>Mặc định Proxy, cảnh báo một lần, chip hiển thị, annotations</td></tr>
+<tr><td>Strict offline cần DNS phân giải được (spike xác nhận); không kết nối upstream</td><td><span class="tag mod">TB</span></td><td>Hostname override tự thêm/gỡ khi Go offline / Back online</td></tr>
+<tr><td>Callback chậm (đọc blob, latency) làm nghẽn</td><td><span class="tag mod">TB</span></td><td>LRU, permit không chặn, trần latency</td></tr>
+<tr><td>Phạm vi phình, UI phức tạp</td><td><span class="tag mod">TB</span></td><td>Ra từng module, mỗi module tắt được hoàn toàn</td></tr>
+<tr><td>Hồi quy Mock khi refactor</td><td><span class="tag go">Thấp</span></td><td>Test v0.3.0 chạy nguyên trước/sau</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band" id="lo-trinh"><div class="wrap">
+<h2>Lộ trình và MVP</h2>
+<table class="stack">
+<thead><tr><th>Giai đoạn</th><th>Nội dung</th><th>Kết quả kiểm được</th><th>Cỡ</th></tr></thead>
+<tbody>
+<tr><td><span class="tag mvp">P0 Spike</span></td><td>Đã chạy tự động 2026-12-11 (<code>spike/p0</code>); còn độ bền project và Repeater trên Pro GUI</td><td><code>docs/SPIKE_P0_RESULTS.md</code></td><td>S</td></tr>
+<tr><td><span class="tag mvp">P1 Nền móng</span></td><td>Pipeline, TransactionStore, Trace/annotation, tool scope, schema 4, tách package/UI; Mock giữ nguyên</td><td>Test v0.3.0 xanh; history có note CTW</td><td>M</td></tr>
+<tr><td><span class="tag mvp">P2 Router</span></td><td>Đích, path, header, Host, auth strip, response rewrite, profile + chuyển nhanh, tool scope</td><td>App mobile PROD → UAT/LOCAL không sửa app; Repeater theo cùng profile</td><td>M</td></tr>
+<tr><td><span class="tag mvp">P3 Offline MVP</span></td><td>Lưu trong project (dedupe, nén, ghi từng phần), import history/HAR, Strict/Hybrid, match profile + tự gợi ý, Missing + Allow once, Explorer, overlay, snapshot tự động, GC, quota</td><td>Tắt backend, app vẫn chạy</td><td>L</td></tr>
+<tr><td>P4 Offline+</td><td>Record/Refresh live, snapshot đặt tên, rollback, diff, Open in editor, redaction, export, coverage</td><td>So sánh hai bản app, sửa bằng IDE</td><td>L</td></tr>
+<tr><td>P5 Workspace</td><td>Workspace Profile tổ hợp, export/import thư viện</td><td>Một click đổi môi trường + kịch bản</td><td>S</td></tr>
+<tr><td>P6 Cache</td><td>Hai preset, RAM, phân vùng</td><td>Test theo RFC 9111</td><td>M</td></tr>
+<tr><td>P7 Mở rộng</td><td>Fault/latency, template, scenario, quét tài nguyên thiếu</td><td>—</td><td>M</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band plane" id="nguon"><div class="wrap">
+<h2>Nguồn</h2>
+<ul class="text small">
+<li>Repo: <code>README.md</code>, <code>docs/ARCHITECTURE.md</code>, <code>docs/IMMEDIATE_RESPONSE_RESEARCH.md</code>, <code>OverrideHttpHandler.java</code>, <code>Extension.java</code> (v0.3.0).</li>
+<li><code>javap</code> trên <code>montoya-api-2026.7.jar</code>: HttpRequestToBeSent, RequestToBeSentAction, ResponseReceivedAction, HttpResponseReceived, HttpService, Http, RequestOptions, ToolType, Proxy, ProxyHttpRequestResponse, Persistence, PersistedObject, BurpSuite, Project, Annotations, UserInterface, ProxyWebSocketCreation, Comparer.</li>
+<li><a href="https://portswigger.github.io/burp-extensions-montoya-api/javadoc/burp/api/montoya/MontoyaApi.html">Montoya API Javadoc</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc9111">RFC 9111</a>, <a href="https://www.rfc-editor.org/rfc/rfc9110">RFC 9110</a>, <a href="https://www.rfc-editor.org/rfc/rfc5861">RFC 5861</a></li>
+<li><a href="https://docs.hoverfly.io/en/latest/pages/keyconcepts/modes/modes.html">Hoverfly modes</a>, <a href="https://wiremock.org/docs/record-playback/">WireMock record &amp; playback</a>, <a href="https://wiremock.org/docs/stateful-behaviour/">WireMock scenarios</a>, <a href="https://netflix.github.io/pollyjs/">Polly.js</a>, <a href="https://github.com/vcr/vcr">VCR</a>, <a href="https://docs.mitmproxy.org/stable/overview-features/">mitmproxy</a>, <a href="https://www.charlesproxy.com/documentation/tools/map-remote/">Charles Map Remote</a>, <a href="https://developer.chrome.com/docs/devtools/overrides">Chrome Local Overrides</a>, <a href="https://portswigger.net/burp/documentation/desktop/settings/network/connections">Burp connections settings</a>, <a href="http://www.softwareishard.com/blog/har-12-spec/">HAR 1.2</a>.</li>
+<li>Tài liệu bên ngoài dẫn theo hiểu biết hiện có, chưa tải lại trong phiên này; hành vi Burp runtime đều thuộc nhóm cần kiểm chứng.</li>
+</ul>
+</div></section>
+
+</body>
+</html>
