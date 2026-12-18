@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Router updates an existing HTTP/2 `:authority` when targeting another origin, keeps a present Host header consistent, and updates an existing `:scheme` when the destination protocol changes. Keep original preserves the original authority.
+- Added request-handler regression checks for selected and unselected Proxy, Repeater, Intruder, Scanner, Extensions and Target traffic.
+
 ## 0.5.6 — 2026-12-18
 
 - Grouped Mock response content, status, headers and cache policy under Response; request matching, conditions and the saved-rule tester stay together.

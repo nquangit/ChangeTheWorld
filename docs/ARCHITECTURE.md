@@ -24,6 +24,12 @@
 
 ## Request and response paths
 
+With Target host policy, Router updates an existing HTTP/2 `:authority` and keeps a
+present `Host` header consistent. When the protocol changes, an existing `:scheme`
+follows the target. Keep original preserves the authority. HTTP/1 requests continue
+to use `Host`; the router does not synthesize HTTP/2 pseudo-headers for them.
+See [RFC 9113 section 8.3.1](https://www.rfc-editor.org/rfc/rfc9113.html#section-8.3.1).
+
 Register one `HttpHandler` via `api.http().registerHttpHandler(handler)`. The request callback runs Mock only for `ToolType.PROXY` and the Router only for the tools selected in the Router tab (Proxy by default); everything else returns the exact original message via continueWith. Do not register a second response modifier.
 
 Router stage (after Mock, so mock rules still match the URL the client sees): the first enabled route of the active profile that matches runs its ordered request transforms, then gets `withService(host, port, secure)`. Each transform tests AND/NOT conditions against the current request, and edits only the request. If the origin changes, `Host` is set to the target (or kept, per route), because Burp does not rewrite it. Routes can also strip `Authorization` and `Cookie`. Burp resolves DNS before the handler is called, so an unresolvable original host never reaches the router. Hostname overrides and upstream proxy rules apply to the routed target (spike P0). When the route enables response mapping, the response callback maps target `Location` / `Content-Location` and `Set-Cookie` attributes back to the client origin using the request-stage route decision. A request transform failure drops the request and logs the category; other route setup failures retain the original fail-open behavior. Proxy history shows the original host, so each successful decision adds an annotation note. The Test tab previews a selected route's unsaved draft and uses an explicit `Http.sendRequest` call on a background worker only after Run; it refuses Run if Router includes Extensions in its tool scope to avoid double routing.

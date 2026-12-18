@@ -35,7 +35,9 @@ Record Burp edition/version, JVM/OS, browser/version, target, HTTP protocol, pro
 | Upstream-mode status policy | HEAD and original 1xx/204/205/206/304 unchanged, diagnostic skip; normal 200 raw override supports an empty 204 without length | Pending |
 | Cache setting | Only matching no-cache rule removes conditional/range headers; cookies/Authorization preserved | Pending |
 | Security headers | Inline/File retains CSP/Set-Cookie; no automatic unrelated security header removal | Pending |
-| Other tools | Matching request sent from Repeater/Intruder/Scanner remains untouched | Pending |
+| Mock tool scope | With Router and Offline off, a matching Mock request sent from Repeater/Intruder/Scanner remains untouched | Pending |
+| Router tool scope | Enable a narrow route between two authorized test origins. Select Proxy, then Repeater, then each needed tool explicitly; confirm the destination receives matching requests. Deselect a tool and confirm its destination stays unchanged | Pending |
+| Router HTTP/2 authority | With Target host policy, route an HTTP/2 request between authorized test origins; verify `:authority` and any Host header identify the destination. Change HTTP/HTTPS and verify `:scheme`; Keep original must preserve authority | Pending |
 | Rule rendering after theme | Load/reload extension; switch Burp light/dark themes and enlarge the UI font; all four rule lines stay separated and readable | Pending |
 | Source workspace | Verify compact rules, Response/Match tabs, drawer controls and Focus restore on Burp light/dark themes and a narrow window | Pending |
 | UI task groups | Mock: Content / Headers & cache / Match & conditions; Router: Route settings / Match & replace / Test; Offline: collection/import separate from replay/DNS. Verify each existing action still works | Pending |

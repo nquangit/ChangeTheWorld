@@ -14,6 +14,8 @@ import burp.api.montoya.http.message.responses.HttpResponse;
 import burp.api.montoya.logging.Logging;
 import java.util.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.MockedStatic;
 
 class RouterTest {
@@ -169,6 +171,36 @@ class RouterTest {
       verify(request, never()).withService(any());
     }
 
+    @ParameterizedTest
+    @EnumSource(value = ToolType.class,
+        names = {"PROXY", "REPEATER", "INTRUDER", "SCANNER", "EXTENSIONS", "TARGET"})
+    void eachSelectedToolUsesTheConfiguredDestination(ToolType tool) {
+      when(source.toolType()).thenReturn(tool);
+      when(source.isFromTool(ToolType.PROXY)).thenReturn(tool == ToolType.PROXY);
+      router.update(config(List.of(tool.name()), uat(false)));
+
+      handler.handleHttpRequestToBeSent(request);
+
+      assertSame(routed, continued.getFirst()[0], "Selected tool " + tool);
+      verify(request).withService(target);
+      verify(routed).withAddedHeader("Host", "uat.test:8443");
+      verify(notes).withNotes("CTW route uat → https://uat.test:8443");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ToolType.class,
+        names = {"PROXY", "REPEATER", "INTRUDER", "SCANNER", "EXTENSIONS", "TARGET"})
+    void toolsOutsideTheSelectedScopeStayUnchanged(ToolType tool) {
+      when(source.toolType()).thenReturn(tool);
+      when(source.isFromTool(ToolType.PROXY)).thenReturn(tool == ToolType.PROXY);
+      router.update(config(List.of(), uat(false)));
+
+      handler.handleHttpRequestToBeSent(request);
+
+      assertSame(request, continued.getFirst()[0]);
+      verify(request, never()).withService(any());
+    }
+
     @Test
     void routesRewriteHostAndMapResponseOnce() {
       router.update(config(List.of("REPEATER"), uat(true)));
@@ -191,6 +223,68 @@ class RouterTest {
       clearInvocations(response);
       handler.handleHttpResponseReceived(response);
       verify(response, never()).withAddedHeader(anyString(), anyString());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ToolType.class,
+        names = {"PROXY", "REPEATER", "INTRUDER", "SCANNER", "EXTENSIONS", "TARGET"})
+    void http2RoutingUpdatesAuthorityInsteadOfAddingAConflictingHost(ToolType tool) {
+      when(source.toolType()).thenReturn(tool);
+      when(source.isFromTool(ToolType.PROXY)).thenReturn(tool == ToolType.PROXY);
+      when(request.httpVersion()).thenReturn("HTTP/2");
+      when(routed.hasHeader(":authority")).thenReturn(true);
+      router.update(config(List.of(tool.name()), uat(false)));
+
+      handler.handleHttpRequestToBeSent(request);
+
+      assertSame(routed, continued.getFirst()[0]);
+      verify(routed).withUpdatedHeader(":authority", "uat.test:8443");
+      verify(routed, never()).withAddedHeader(eq("Host"), anyString());
+    }
+
+    @Test
+    void http2AuthorityAndHostStayConsistentWhenBothArePresent() {
+      when(routed.hasHeader(":authority")).thenReturn(true);
+      when(routed.hasHeader("Host")).thenReturn(true);
+      router.update(config(List.of("REPEATER"), uat(false)));
+
+      handler.handleHttpRequestToBeSent(request);
+
+      verify(routed).withUpdatedHeader(":authority", "uat.test:8443");
+      verify(routed).withUpdatedHeader("Host", "uat.test:8443");
+    }
+
+    @Test
+    void schemeChangesUpdateAnExistingHttp2Scheme() {
+      when(routed.hasHeader(":authority")).thenReturn(true);
+      when(routed.hasHeader(":scheme")).thenReturn(true);
+      services.when(() -> HttpService.httpService("uat.test", 8080, false)).thenReturn(target);
+      router.update(config(List.of("REPEATER"), uat(false).withTarget("http", "uat.test", 8080)));
+
+      handler.handleHttpRequestToBeSent(request);
+
+      verify(routed).withUpdatedHeader(":authority", "uat.test:8080");
+      verify(routed).withUpdatedHeader(":scheme", "http");
+    }
+
+    @Test
+    void keepOriginalAuthorityStillUpdatesTheTransportScheme() {
+      Route base = uat(false);
+      Route keep = new Route(base.id(), base.enabled(), base.name(), base.protocol(),
+          base.host(), base.hostMode(), base.ports(), base.methods(), base.path(),
+          base.pathMode(), base.conditions(), base.inScopeOnly(), "http", "uat.test", 8080,
+          "", "", Route.HostHeader.KEEP, false, false);
+      when(routed.hasHeader(":authority")).thenReturn(true);
+      when(routed.hasHeader("Host")).thenReturn(true);
+      when(routed.hasHeader(":scheme")).thenReturn(true);
+      services.when(() -> HttpService.httpService("uat.test", 8080, false)).thenReturn(target);
+      router.update(config(List.of("REPEATER"), keep));
+
+      handler.handleHttpRequestToBeSent(request);
+
+      verify(routed, never()).withUpdatedHeader(eq(":authority"), anyString());
+      verify(routed, never()).withUpdatedHeader(eq("Host"), anyString());
+      verify(routed).withUpdatedHeader(":scheme", "http");
     }
 
     @Test
