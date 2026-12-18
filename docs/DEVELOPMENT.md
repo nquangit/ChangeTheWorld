@@ -2,6 +2,19 @@
 
 Use JDK 21 and Maven 3.9 or newer. The sole build definition is `pom.xml`.
 
+## Contribution workflow
+
+The upstream repository is `https://github.com/nquangit/ChangeTheWorld`; development
+uses feature branches in the `sanglnuit/ChangeTheWorld` fork. The UI redesign branch
+is `feat/ui-workflow-redesign`. Keep `origin` pointing at the fork and `upstream`
+pointing at the original repository.
+
+When the user explicitly requests release, prepare a pull request from the feature
+branch to upstream for maintainer review and merge. Do not create a PR, merge, push
+a version tag or publish a GitHub release before that request.
+
+## Build and test
+
 ```sh
 mvn test
 mvn clean verify
@@ -9,7 +22,7 @@ mvn clean verify
 
 The first invocation downloads plugins/dependencies from Maven Central. Subsequent builds can use `mvn -o clean verify` once dependencies are cached. For a restricted home directory, use `-Dmaven.repo.local=/absolute/writable/cache` (the delivery run used `/tmp/changetheworld-m2`).
 
-The final installable artifact is `target/ChangeTheWorld-0.5.5.jar`. Maven Shade relocates Gson and RSyntaxTextArea and excludes provided Montoya/test dependencies. Do not load the intermediate `original-` JAR. Inspect with `jar tf target/ChangeTheWorld-0.5.5.jar`; it must include `Extension.class` and must not include `burp/api/montoya/`.
+The final installable artifact is `target/ChangeTheWorld-0.5.6.jar`. Maven Shade relocates Gson and RSyntaxTextArea and excludes provided Montoya/test dependencies. Do not load the intermediate `original-` JAR. Inspect with `jar tf target/ChangeTheWorld-0.5.6.jar`; it must include `Extension.class` and must not include `burp/api/montoya/`.
 
 Keep core matching/content independent of Swing. Compile regex at configuration activation; publish whole immutable snapshots. Keep file reads bounded, a general HttpHandler with strict Proxy tool filtering, single-owner request decisions, upstream fail-open behavior and immediate local-error/no-upstream-fallback behavior. Application disk I/O belongs on HTTP callback/background I/O threads, never Swing's EDT. Use the native Montoya response editor for raw response editing. Do not add a legacy Burp API or local mock server.
 

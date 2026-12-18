@@ -191,16 +191,25 @@ public final class Workspace implements AutoCloseable {
         });
   }
 
-  /** Tabs with the workspace chip drawn at the right end of the tab row (no extra row). */
+  /** Keep workspace controls beside the tabs, or above them when the window is narrow. */
   static javax.swing.JComponent tabRow(javax.swing.JTabbedPane tabs, javax.swing.JComponent chip) {
     var root = new javax.swing.JLayeredPane() {
       @Override public void doLayout() {
         tabs.setBounds(0, 0, getWidth(), getHeight());
         java.awt.Dimension size = chip.getPreferredSize();
+        int tabWidth = 0;
+        for (int i = 0; i < tabs.getTabCount(); i++) {
+          java.awt.Rectangle bounds = tabs.getBoundsAt(i);
+          if (bounds != null) tabWidth += bounds.width;
+        }
+        boolean separateRow = tabWidth + size.width + 24 > getWidth();
+        int top = separateRow ? size.height + 8 : 0;
+        tabs.setBounds(0, top, getWidth(), Math.max(0, getHeight() - top));
         int row = Math.max(size.height, tabs.getUI() == null ? size.height
-            : tabs.getBoundsAt(0) == null ? size.height : tabs.getBoundsAt(0).height);
-        chip.setBounds(Math.max(0, getWidth() - size.width - 6), Math.max(0, (row - size.height) / 2),
-            size.width, size.height);
+            : tabs.getTabCount() == 0 || tabs.getBoundsAt(0) == null ? size.height : tabs.getBoundsAt(0).height);
+        int chipWidth = Math.min(size.width, Math.max(0, getWidth() - 12));
+        chip.setBounds(Math.max(0, getWidth() - chipWidth - 6),
+            separateRow ? 4 : Math.max(0, (row - size.height) / 2), chipWidth, size.height);
       }
 
       @Override public java.awt.Dimension getPreferredSize() {

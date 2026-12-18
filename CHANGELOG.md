@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.6 — 2026-12-18
+
+- Grouped Mock response content, status, headers and cache policy under Response; request matching, conditions and the saved-rule tester stay together.
+- Moved New rule / New route and Actions menus beside their lists, with consistent Discard / Save buttons at the bottom right.
+- Split Router editing into Route settings, Match & replace and Test. New route and Edit open the route settings; Focus editor opens response content.
+- Separated Offline collection/import controls from replay mode, options and DNS actions, and made filtering expand with the window.
+- Standardized table spacing and resizing, and aligned Hits, Status, Size, Served and Recorded headings with their values.
+- Workspace controls move above the tabs when the window is narrow. Transform cards keep their buttons compact and visible while wide fields scroll independently.
+- Updated English and Vietnamese usage documentation. Request processing and configuration schemas are unchanged.
+
 ## 0.5.5 — 2026-12-17
 
 Thanks to [@k0ih04n](https://github.com/k0ih04n) for this release ([#4](https://github.com/nquangit/ChangeTheWorld/pull/4)).
