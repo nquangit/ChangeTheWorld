@@ -1,4 +1,4 @@
-# Architecture — v0.5.5
+# Architecture — v0.5.6
 
 ## Components
 

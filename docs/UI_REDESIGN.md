@@ -18,9 +18,10 @@ persistence, keyboard shortcuts and draft/save behavior.
 
 Validation uses the existing headless suite, geometry regression checks at several
 widths, and rendered Swing previews with mocked native Burp editors. Live Burp
-integration remains a manual check. No version bump, tag, release or PR is part of
-this change. A later release request should open a PR from the fork to
-`nquangit/ChangeTheWorld`, leaving merging to the upstream maintainer.
+integration remains a manual check. The user approved production preparation and
+merging into the fork's main branch on 2026-12-18. Version 0.5.6 packages this UI
+change. Contributions to `nquangit/ChangeTheWorld` still go through a PR for
+upstream maintainer review and merge.
 
 ## Verification (2026-12-18)
 
