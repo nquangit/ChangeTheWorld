@@ -53,7 +53,7 @@ Rule tạo từ traffic mặc định lấy đúng protocol, hostname, port, met
 1. Chọn một rule có sẵn (hoặc tạo rule phạm vi hẹp).
 2. Ở tab **Response**, chọn **Execution → Respond immediately**.
 3. Chọn Inline Body, Local File hoặc Raw HTTP Response và nhập nội dung thay thế.
-4. Với Inline/File, đặt **Content-Type** rõ ràng, ví dụ `application/javascript`, `text/html; charset=utf-8` hoặc `application/json`. Ở tab **Match & options**, đặt **Response status** (mặc định 200) và **Response headers** nếu cần, mỗi header một dòng. Raw HTTP dùng status/header trong editor của nó.
+4. Với Inline/File, đặt **Content-Type** rõ ràng, ví dụ `application/javascript`, `text/html; charset=utf-8` hoặc `application/json`. Ở **Response → Headers & cache**, đặt **Response status** (mặc định 200) và **Response headers** nếu cần, mỗi header một dòng. Raw HTTP dùng status/header trong editor của nó.
 5. **Save**, rồi tải lại trang. Mục activity sẽ có `execution=IMMEDIATE`.
 
 Rule cũ, rule schema 1 import vào và bản nháp mới đều mặc định là **Replace upstream response**. Phải chọn Respond immediately thì mới có hành vi mới, và chỉ có hiệu lực sau khi Save.
@@ -82,7 +82,9 @@ Chi tiết đầy đủ ở README.md tiếng Anh.
 
 ## Không gian làm việc
 
-**Response** là tab mặc định, dành phần lớn cửa sổ cho editor. **Match & options** chứa host/path/port/method, query và cache. Tên rule và tóm tắt phạm vi luôn hiện phía trên các tab. Thanh rule bên trái co giãn được hoặc ẩn bằng nút **Rules**. Activity mặc định thu gọn, mở bằng **Activity**. **Focus editor** ẩn cả hai panel và khôi phục khi tắt. **Ctrl+S / Cmd+S** để lưu rule.
+**Response** là tab mặc định, gồm **Content** để sửa nội dung và **Headers & cache** để đặt status, header, chính sách cache. **Match & conditions** gom host/path/port/method, query, Target scope và điều kiện; khu **Test saved rules** kiểm tra rule đã lưu mà không gửi request ra mạng. **New rule** và **Actions** nằm ngay trên danh sách rule; **Discard**, **Save** thống nhất ở góc dưới bên phải. Tên rule và tóm tắt phạm vi luôn hiện phía trên các tab. Thanh rule bên trái co giãn được hoặc ẩn bằng nút **Rules**. Activity mặc định thu gọn, mở bằng **Activity**. **Focus editor** ẩn cả hai panel và khôi phục khi tắt. **Ctrl+S / Cmd+S** để lưu rule.
+
+Router chia thành **Route settings** (điều kiện request và đích/header), **Match & replace**, **Test**. Offline tách quản lý collection/import khỏi chế độ replay, tùy chọn và DNS; bộ lọc giãn theo cửa sổ. Bảng giãn hết vùng hiển thị, tiêu đề và dữ liệu số căn phải đồng nhất. Thanh Workspace tự chuyển lên hàng riêng khi cửa sổ hẹp để không che các tab.
 
 Inline Body dùng editor RSyntaxTextArea với:
 

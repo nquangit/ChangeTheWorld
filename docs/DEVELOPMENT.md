@@ -2,6 +2,19 @@
 
 Use JDK 21 and Maven 3.9 or newer. The sole build definition is `pom.xml`.
 
+## Contribution workflow
+
+The upstream repository is `https://github.com/nquangit/ChangeTheWorld`; development
+uses feature branches in the `sanglnuit/ChangeTheWorld` fork. The UI redesign branch
+is `feat/ui-workflow-redesign`. Keep `origin` pointing at the fork and `upstream`
+pointing at the original repository.
+
+When the user explicitly requests release, prepare a pull request from the feature
+branch to upstream for maintainer review and merge. Do not create a PR, merge, push
+a version tag or publish a GitHub release before that request.
+
+## Build and test
+
 ```sh
 mvn test
 mvn clean verify

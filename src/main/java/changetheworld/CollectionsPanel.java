@@ -9,6 +9,8 @@ import changetheworld.ui.RowActions;
 import changetheworld.ui.StyledButton;
 import changetheworld.ui.Toast;
 import changetheworld.ui.WrapLayout;
+import changetheworld.ui.TableStyle;
+import changetheworld.ui.UiLayout;
 import java.awt.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
@@ -33,7 +35,7 @@ final class CollectionsPanel extends JPanel {
   private String collectionName = "Default";
   final JButton collection = UiTheme.noHtml(new JButton()); // shows the configured collection name
   final JButton goOffline = StyledButton.success("Go offline");
-  final JButton backOnline = StyledButton.danger("Back online");
+  final JButton backOnline = StyledButton.neutral("Back online");
   private final JCheckBox proxy = new JCheckBox("Proxy"), repeater = new JCheckBox("Repeater");
   private final JCheckBox record = new JCheckBox("Record misses (Hybrid)");
   private final JTextField ignored = new JTextField(24), filter = new JTextField(28);
@@ -65,10 +67,9 @@ final class CollectionsPanel extends JPanel {
     super(new BorderLayout(0, 0));
     this.work = work;
     this.replayer = work.replayer;
+    setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
 
     // Toolbar: Mode + Collection on the left, Import / Options / state button on the right.
-    JPanel left = new JPanel(new WrapLayout());
-    left.add(new JLabel("Mode"));
     JPanel segment = new JPanel(new GridLayout(1, 0, 0, 0));
     ButtonGroup group = new ButtonGroup();
     Replay.Mode[] values = Replay.Mode.values();
@@ -88,17 +89,11 @@ final class CollectionsPanel extends JPanel {
       segment.add(b);
       modes.put(m, b);
     }
-    left.add(segment);
-    left.add(Box.createHorizontalStrut(8));
-    left.add(new JLabel("Collection"));
     collection.setToolTipText("Switch, create, snapshot, compare, export or delete collections");
     collection.addActionListener(e -> collectionMenu().show(collection, 0, collection.getHeight()));
-    left.add(collection);
-
-    JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 3));
-    JButton imports = new JButton("Import ▾");
+    JButton imports = StyledButton.primary("Import ▾");
     imports.addActionListener(e -> importMenu().show(imports, 0, imports.getHeight()));
-    JButton options = new JButton("⚙ Options");
+    JButton options = StyledButton.neutral("Replay options…");
     options.setToolTipText("Tools, record misses, ignored query params");
     options.addActionListener(e -> showOptions());
     goOffline.setToolTipText("Strict mode and pin the collection's hosts to " + PIN_IP
@@ -106,19 +101,20 @@ final class CollectionsPanel extends JPanel {
     goOffline.addActionListener(e -> goOffline());
     backOnline.setToolTipText("Hybrid mode and remove only the hostname overrides CTW added");
     backOnline.addActionListener(e -> backOnline());
-    right.add(imports);
-    right.add(options);
-    right.add(goOffline);
-    right.add(backOnline);
-
-    JPanel toolbar = new JPanel(new BorderLayout());
-    toolbar.add(left, BorderLayout.CENTER);
-    toolbar.add(right, BorderLayout.EAST);
-    JPanel filterRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 3));
+    JPanel collectionRow = UiLayout.toolbar(UiLayout.group("Collection", collection, imports));
+    JPanel replayRow = UiLayout.toolbar(UiLayout.group("Mode", segment),
+        UiLayout.group(null, options), UiLayout.group("DNS", goOffline, backOnline));
+    JPanel toolbar = new JPanel(new BorderLayout(0, 4));
+    toolbar.add(collectionRow, BorderLayout.NORTH);
+    toolbar.add(replayRow, BorderLayout.SOUTH);
+    JPanel filterRow = new JPanel(new BorderLayout(8, 0));
+    filterRow.setBorder(BorderFactory.createEmptyBorder(6, 6, 8, 6));
     filter.setToolTipText("Filter by host or path");
     filter.putClientProperty("JTextField.placeholderText", "Filter by host/path…");
-    filterRow.add(new JLabel("Filter"));
-    filterRow.add(filter);
+    JLabel filterLabel = new JLabel("Filter");
+    filterLabel.setLabelFor(filter);
+    filterRow.add(filterLabel, BorderLayout.WEST);
+    filterRow.add(filter, BorderLayout.CENTER);
     JPanel north = new JPanel(new BorderLayout());
     north.add(toolbar, BorderLayout.NORTH);
     north.add(filterRow, BorderLayout.SOUTH);
@@ -127,6 +123,13 @@ final class CollectionsPanel extends JPanel {
 
     // Exchanges table.
     UiTheme.noHtml(table);
+    TableStyle.apply(table);
+    TableStyle.rightAlign(table, 3, 5, 6, 7);
+    int[] widths = {72, 180, 320, 64, 180, 88, 72, 170};
+    for (int i = 0; i < widths.length; i++) {
+      table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+      table.getColumnModel().getColumn(i).setMinWidth(i == 2 ? 100 : 50);
+    }
     TableRowSorter<ExchangeModel> sorter = new TableRowSorter<>(model);
     table.setRowSorter(sorter);
     table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
@@ -907,6 +910,7 @@ final class CollectionsPanel extends JPanel {
       @Override public boolean isCellEditable(int r, int c) { return false; }
     };
     UiTheme.noHtml(diff);
+    TableStyle.apply(diff);
     diff.setAutoCreateRowSorter(true);
     RowActions.on(diff).edit("Open in Comparer", () -> {
       Replay.Change c = changes.get(diff.convertRowIndexToModel(diff.getSelectedRow()));

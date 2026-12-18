@@ -56,7 +56,8 @@ final class RequestTransformPanel extends JPanel {
     list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
     JPanel head = new JPanel(new BorderLayout());
     head.add(new JLabel("Request Match & Replace · top to bottom"), BorderLayout.CENTER);
-    JButton add = new JButton("+ Add rule");
+    setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+    JButton add = changetheworld.ui.StyledButton.neutral("+ Add rule");
     add.addActionListener(e -> {
       rows.add(new Row(new RequestTransform(UUID.randomUUID(), false, "New transform",
           List.of(), new RequestTransform.Action(RequestTransform.Field.PATH, "",
@@ -65,7 +66,10 @@ final class RequestTransformPanel extends JPanel {
     });
     head.add(add, BorderLayout.EAST);
     add(head, BorderLayout.NORTH);
-    add(list, BorderLayout.CENTER);
+    // Keep rule cards at their natural height; BoxLayout otherwise stretches their buttons.
+    JPanel listPage = new JPanel(new BorderLayout());
+    listPage.add(list, BorderLayout.NORTH);
+    add(listPage, BorderLayout.CENTER);
   }
 
   void setTransforms(List<RequestTransform> transforms) {
@@ -139,7 +143,8 @@ final class RequestTransformPanel extends JPanel {
         conditionRows.add(new ConditionRow(condition));
       JPanel conditionsHead = new JPanel(new BorderLayout());
       conditionsHead.add(new JLabel("Conditions (AND)"), BorderLayout.WEST);
-      JButton addCondition = new JButton("+ Condition");
+      JButton addCondition = changetheworld.ui.StyledButton.neutral("+ Condition");
+      addCondition.setName("router.transformConditionAdd");
       addCondition.addActionListener(e -> {
         conditionRows.add(new ConditionRow(new RequestTransform.Condition(
             RequestTransform.Field.PATH, "", RequestTransform.Operator.EXISTS, "", false)));
@@ -152,7 +157,7 @@ final class RequestTransformPanel extends JPanel {
 
       JPanel actionSection = new JPanel(new BorderLayout(0, 3));
       actionSection.setBorder(BorderFactory.createTitledBorder("Replace request · top to bottom"));
-      JButton addReplace = new JButton("+ Add replace");
+      JButton addReplace = changetheworld.ui.StyledButton.neutral("+ Add replace");
       addReplace.addActionListener(e -> {
         if (actionRows.size() >= 32) {
           JOptionPane.showMessageDialog(panel, "A rule allows at most 32 Replace actions.");

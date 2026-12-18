@@ -19,6 +19,31 @@ import org.junit.jupiter.api.Test;
 
 class RouterPanelTest {
   @Test
+  void transformCardsKeepButtonsCompactInTallEditors() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var panel = new RequestTransformPanel();
+      var transform = new RequestTransform(java.util.UUID.randomUUID(), true, "API path", List.of(),
+          new RequestTransform.Action(RequestTransform.Field.PATH, "",
+              RequestTransform.Mode.SET, "", "/v2/"));
+      panel.setTransforms(List.of(transform));
+      for (int height : new int[] {400, 900}) {
+        panel.setSize(820, height);
+        layout(panel);
+        var button = CodeEditorTest.named(panel, "router.transformConditionAdd");
+        assertTrue(button.getHeight() <= button.getPreferredSize().height + 2,
+            "Adding viewport height must not stretch the condition button");
+        assertEquals(List.of(transform), panel.transforms());
+      }
+    });
+  }
+
+  private static void layout(java.awt.Container container) {
+    container.doLayout();
+    for (Component child : container.getComponents())
+      if (child instanceof java.awt.Container nested) layout(nested);
+  }
+
+  @Test
   void testUsesBurpEditorsWithEqualColumns() {
     MontoyaApi api = mock(MontoyaApi.class, RETURNS_DEEP_STUBS);
     HttpRequestEditor input = mock(HttpRequestEditor.class);
@@ -97,6 +122,10 @@ class RouterPanelTest {
           panel.addRoute(Route.of("API", "api.test", "https", "uat.test", 0));
           assertEquals("API", work.router.config().routes().getLast().name());
           panel.reload();
+          var details = (JTabbedPane) CodeEditorTest.named(panel, "route.details");
+          details.setSelectedIndex(details.indexOfTab("Test"));
+          ((JButton) CodeEditorTest.named(panel, "routes.add")).doClick();
+          assertEquals("Route settings", details.getTitleAt(details.getSelectedIndex()));
         } catch (Throwable t) {
           failure.set(t);
         }
