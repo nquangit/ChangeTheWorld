@@ -27,8 +27,9 @@ this change. A later release request should open a PR from the fork to
 - JDK 21 / Maven 3.9.16 on Windows: `mvn -B clean verify` with UI preview enabled
   and Burp's FlatLightLaf on the test classpath succeeded. 168 tests, 0 failures,
   0 errors; 1 POSIX file-permission test skipped because the filesystem lacks POSIX permissions.
-- Swing previews inspected with FlatLightLaf at widths 1280 and 900 and FlatDarkLaf
-  at width 1280. The native Burp HTTP editors are mocked in these previews.
+- Swing previews inspected with FlatLightLaf and FlatDarkLaf at widths 1280 and 900.
+  The native Burp HTTP editors are mocked in these previews. Transform cards keep
+  their controls in view while their condition/action fields scroll horizontally.
 - Geometry checks cover rule-column resizing, aligned numeric headings, workspace
   controls at widths 580 / 900 / 1280, compact transform cards, and editor focus.
 - The shaded JAR contains `Extension.class`, the new UI helpers and relocated Gson;

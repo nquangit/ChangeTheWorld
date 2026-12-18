@@ -26,13 +26,19 @@ class RouterPanelTest {
           new RequestTransform.Action(RequestTransform.Field.PATH, "",
               RequestTransform.Mode.SET, "", "/v2/"));
       panel.setTransforms(List.of(transform));
-      for (int height : new int[] {400, 900}) {
-        panel.setSize(820, height);
+      for (int width : new int[] {440, 820}) {
+        panel.setSize(width, 900);
         layout(panel);
         var button = CodeEditorTest.named(panel, "router.transformConditionAdd");
         assertTrue(button.getHeight() <= button.getPreferredSize().height + 2,
             "Adding viewport height must not stretch the condition button");
         assertEquals(List.of(transform), panel.transforms());
+        for (String action : List.of("router.transformAdd", "router.transformConditionAdd")) {
+          Component control = CodeEditorTest.named(panel, action);
+          var bounds = SwingUtilities.convertRectangle(control.getParent(), control.getBounds(), panel);
+          assertTrue(bounds.x >= 0 && bounds.x + bounds.width <= width,
+              "Transform controls must remain reachable at width " + width);
+        }
       }
     });
   }

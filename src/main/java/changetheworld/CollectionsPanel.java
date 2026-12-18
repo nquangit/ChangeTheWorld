@@ -8,7 +8,6 @@ import changetheworld.ui.MenuGroup;
 import changetheworld.ui.RowActions;
 import changetheworld.ui.StyledButton;
 import changetheworld.ui.Toast;
-import changetheworld.ui.WrapLayout;
 import changetheworld.ui.TableStyle;
 import changetheworld.ui.UiLayout;
 import java.awt.*;
@@ -21,7 +20,7 @@ import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.TableRowSorter;
 
 /**
- * Offline tab: a toolbar (Mode, Collection ▾, Import ▾, Options, Go offline/Back online), the
+ * Offline tab: grouped collection/import and replay/DNS controls, the
  * recorded exchanges with row actions in the context menu, a collapsible Missing strip and a usage
  * footer.
  */
@@ -69,7 +68,7 @@ final class CollectionsPanel extends JPanel {
     this.replayer = work.replayer;
     setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
 
-    // Toolbar: Mode + Collection on the left, Import / Options / state button on the right.
+    // Collection management and replay controls occupy separate wrapping rows.
     JPanel segment = new JPanel(new GridLayout(1, 0, 0, 0));
     ButtonGroup group = new ButtonGroup();
     Replay.Mode[] values = Replay.Mode.values();

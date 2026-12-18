@@ -7,7 +7,6 @@ import changetheworld.ui.RowActions;
 import changetheworld.ui.StyledButton;
 import changetheworld.ui.Toast;
 import changetheworld.ui.UiTheme;
-import changetheworld.ui.WrapLayout;
 import changetheworld.ui.TableStyle;
 import changetheworld.ui.UiLayout;
 import java.awt.*;

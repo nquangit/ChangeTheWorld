@@ -145,9 +145,6 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     for (int i = 0; i < model.getColumnCount(); i++) sorter.setSortable(i, false);
     table.setRowSorter(sorter);
     table.setRowHeight(88);
-    table.setShowGrid(false);
-    table.setIntercellSpacing(new Dimension(0, 0));
-    table.setFillsViewportHeight(true);
     TableStyle.apply(table);
     TableStyle.rightAlign(table, 2);
     table.getColumnModel().getColumn(0).setMinWidth(30);
@@ -176,7 +173,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     ruleCount.setFont(ruleCount.getFont().deriveFont(Font.BOLD));
     listHeader.add(ruleCount, BorderLayout.NORTH);
     listHeader.add(UiLayout.toolbar(UiLayout.group(null, addButton, ruleActionsButton)), BorderLayout.CENTER);
-    // Row actions live in the table's right-click menu (Enter edits, Delete removes).
+    // The Actions button shares the row menu and keyboard shortcuts.
     RowActions ruleActions = RowActions.on(table)
         .add("New rule", () -> newDraft(defaultRule()))
         .edit("Edit match & conditions", () -> {
