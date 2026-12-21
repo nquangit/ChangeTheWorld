@@ -2,6 +2,9 @@
 
 ## 0.5.6 — 2026-12-21
 
+- Fixed overlapping enable/disable confirmations across Router, Offline, Workspace, clipboard and project transfer actions. The latest message replaces the previous one at the bottom right of the owning window.
+- Notifications stay inside the usable screen, handle long Unicode text, and release their windows, timers and listeners when dismissed, when their source tab hides, or on unload. Action labels remain visible before long names.
+
 - Router updates an existing HTTP/2 `:authority` when targeting another origin, keeps a present Host header consistent, and updates an existing `:scheme` when the destination protocol changes. Keep original preserves the original authority.
 - Added request-handler regression checks for selected and unselected Proxy, Repeater, Intruder, Scanner, Extensions and Target traffic.
 - Grouped Mock response content, status, headers and cache policy under Response; request matching, conditions and the saved-rule tester stay together.

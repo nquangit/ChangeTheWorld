@@ -794,7 +794,7 @@ final class CollectionsPanel extends JPanel {
     String name = replayer.config().collection();
     if (store == null) return;
     if (!store.collections().contains(name)) {
-      toast("Collection " + name + " is empty");
+      toast("Empty collection: " + name);
       return;
     }
     DefaultListModel<Replay.Snapshot> list = new DefaultListModel<>();

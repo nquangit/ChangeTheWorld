@@ -126,6 +126,20 @@ class ShellPreviewTest {
               responseTabs.setSelectedIndex(0);
             }
             if (i == 1) {
+              if (Boolean.getBoolean("ctw.toastPreview")) {
+                window.setLocation(20, 20);
+                JTable routes = (JTable) CodeEditorTest.named(routerUi, "routes.table");
+                routes.getModel().setValueAt(false, 0, 0);
+                routes.getModel().setValueAt(true, 1, 0);
+                long visible = java.util.Arrays.stream(window.getOwnedWindows())
+                    .filter(popup -> "changetheworld.toast".equals(popup.getName()) && popup.isShowing()).count();
+                org.junit.jupiter.api.Assertions.assertEquals(1, visible);
+                frame.validate();
+                render(frame, "shell-router-notification");
+                routes.getModel().setValueAt(true, 0, 0);
+                changetheworld.ui.Toast.dismiss();
+                window.setLocation(-20000, -20000);
+              }
               JTabbedPane routerTabs = nestedTabs(routerUi);
               routerTabs.setSelectedIndex(routerTabs.indexOfTab("Test"));
               frame.validate();
@@ -156,6 +170,16 @@ class ShellPreviewTest {
         java.awt.image.BufferedImage.TYPE_INT_RGB);
     Graphics2D graphics = image.createGraphics();
     frame.printAll(graphics);
+    Window owner = SwingUtilities.getWindowAncestor(frame);
+    if (owner != null) for (Window popup : owner.getOwnedWindows()) {
+      if (!"changetheworld.toast".equals(popup.getName()) || !popup.isShowing()) continue;
+      Point location = popup.getLocationOnScreen();
+      Point origin = frame.getLocationOnScreen();
+      Graphics2D overlay = (Graphics2D) graphics.create();
+      overlay.translate(location.x - origin.x, location.y - origin.y);
+      popup.printAll(overlay);
+      overlay.dispose();
+    }
     graphics.dispose();
     javax.imageio.ImageIO.write(image, "png", new java.io.File("target/" + name
         + System.getProperty("ctw.previewSuffix", "") + ".png"));

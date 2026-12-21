@@ -75,6 +75,7 @@ final class RouterPanel extends JPanel {
     add(top, BorderLayout.NORTH);
 
     table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+    table.setName("routes.table");
     TableStyle.apply(table);
     table.getColumnModel().getColumn(0).setMaxWidth(36);
     table.getColumnModel().getColumn(1).setPreferredWidth(120);
@@ -336,7 +337,7 @@ final class RouterPanel extends JPanel {
   private void switchProfile(String p) {
     Router.Config c = work.router.config();
     if (!p.equals(c.active()))
-      activate(c.with(c.enabled(), p, c.profiles(), c.tools()), "Profile " + p + " active");
+      activate(c.with(c.enabled(), p, c.profiles(), c.tools()), "Active profile: " + p);
   }
 
   private void setTool(ToolType tool, boolean on) {
@@ -375,7 +376,7 @@ final class RouterPanel extends JPanel {
     }
     Router.Config next = c.withRoutes(n, routes);
     activate(next.with(next.enabled(), n, next.profiles(), next.tools()),
-        "Profile " + n + " created");
+        "Created profile: " + n);
   }
 
   private void renameProfile() {
@@ -528,7 +529,7 @@ final class RouterPanel extends JPanel {
     else next.set(index, route);
     Router.Config c = work.router.config();
     editing = route.id();
-    if (activate(c.withRoutes(c.active(), next), "Route " + route.name() + " saved")) show(route);
+    if (activate(c.withRoutes(c.active(), next), "Saved route: " + route.name())) show(route);
     else editing = base == null ? null : base.id();
   }
 
@@ -538,7 +539,7 @@ final class RouterPanel extends JPanel {
     Route copy = copyOf(r, r.name() + " copy");
     List<Route> next = new ArrayList<>(model.routes);
     next.add(next.indexOf(r) + 1, copy);
-    replaceRoutes(next, copy, "Route " + copy.name() + " added");
+    replaceRoutes(next, copy, "Added route: " + copy.name());
   }
 
   private void toggle() {
@@ -552,7 +553,7 @@ final class RouterPanel extends JPanel {
     List<Route> next = new ArrayList<>(model.routes);
     next.remove(r);
     Router.Config c = work.router.config();
-    activate(c.withRoutes(c.active(), next), "Route " + r.name() + " deleted");
+    activate(c.withRoutes(c.active(), next), "Deleted route: " + r.name());
   }
 
   private void move(int delta) {
@@ -616,8 +617,8 @@ final class RouterPanel extends JPanel {
       List<Route> next = new ArrayList<>(routes);
       next.set(row, routes.get(row).withEnabled(Boolean.TRUE.equals(value)));
       Router.Config c = work.router.config();
-      activate(c.withRoutes(c.active(), next), "Route " + next.get(row).name()
-          + (Boolean.TRUE.equals(value) ? " on" : " off"));
+      activate(c.withRoutes(c.active(), next),
+          (Boolean.TRUE.equals(value) ? "Enabled route: " : "Disabled route: ") + next.get(row).name());
     }
   }
 }

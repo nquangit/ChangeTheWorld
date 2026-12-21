@@ -86,6 +86,8 @@ Chi tiết đầy đủ ở README.md tiếng Anh.
 
 Router chia thành **Route settings** (điều kiện request và đích/header), **Match & replace**, **Test**. Offline tách quản lý collection/import khỏi chế độ replay, tùy chọn và DNS; bộ lọc giãn theo cửa sổ. Bảng giãn hết vùng hiển thị, tiêu đề và dữ liệu số căn phải đồng nhất. Thanh Workspace tự chuyển lên hàng riêng khi cửa sổ hẹp để không che các tab.
 
+Thông báo thao tác xuất hiện ở góc dưới bên phải cửa sổ, chỉ giữ thông báo mới nhất và tự đóng khi đổi tab hoặc unload extension. Thông báo dài được rút gọn theo chiều rộng màn hình để không che hàng đang thao tác.
+
 Inline Body dùng editor RSyntaxTextArea với:
 
 - Số dòng, tô màu cú pháp, highlight dòng hiện tại và cặp ngoặc, folding, auto-indent, undo/redo.

@@ -42,6 +42,8 @@ Record Burp edition/version, JVM/OS, browser/version, target, HTTP protocol, pro
 | Source workspace | Verify compact rules, Response/Match tabs, drawer controls and Focus restore on Burp light/dark themes and a narrow window | Pending |
 | UI task groups | Mock: Content / Headers & cache / Match & conditions; Router: Route settings / Match & replace / Test; Offline: collection/import separate from replay/DNS. Verify each existing action still works | Pending |
 | Table alignment | Resize tables and drag column dividers; the final column stays at the table edge. Hits, Status, Size, Served and Recorded headings align with their values | Pending |
+| Notification lifecycle | Toggle routes quickly, then try Copy, workspace changes, Offline actions and project import/export. Only the latest confirmation appears at the bottom right; changing tabs, moving/minimizing/closing the owner and unloading dismiss it | Pending |
+| Notification sizing | Use a long route/workspace name, large fonts and a secondary monitor. Feedback stays inside the usable screen, keeps the action visible and does not render supplied text as HTML | Pending |
 | Narrow shell | Narrow the tab below the combined width of tabs and workspace controls; controls move to their own row and all four tabs remain clickable | Pending |
 | Inline code editing | Confirm line numbers, JS/JSON/HTML/CSS colors, fold, current-line/bracket highlights, Ctrl+F/H, regex groups, Replace all, undo and Ctrl+S | Pending |
 | Save/Discard | New draft inactive until Save; Discard/selection prompt work; raw editor validates input | Pending |

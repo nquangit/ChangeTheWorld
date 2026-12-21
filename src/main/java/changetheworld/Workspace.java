@@ -401,6 +401,7 @@ public final class Workspace implements AutoCloseable {
   @Override
   public void close() {
     if (!closed.compareAndSet(false, true)) return;
+    changetheworld.ui.Toast.dismiss();
     Configuration latest;
     Router.Config latestRouter;
     synchronized (activationLock) {
