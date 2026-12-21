@@ -2,6 +2,7 @@
 
 ## 0.5.6 — 2026-12-21
 
+- Fixed Router initialization failing with `Invalid service` when a saved host pattern was used as a service address for the Test sample. Regex/wildcard patterns now use a reserved sample host, exact hosts are validated without DNS, and native sample errors leave Original editable with an inline message.
 - Fixed overlapping enable/disable confirmations across Router, Offline, Workspace, clipboard and project transfer actions. The latest message replaces the previous one at the bottom right of the owning window.
 - Notifications stay inside the usable screen, handle long Unicode text, and release their windows, timers and listeners when dismissed, when their source tab hides, or on unload. Action labels remain visible before long names.
 
