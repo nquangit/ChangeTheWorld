@@ -126,6 +126,44 @@ class ReplayStoreTest {
   }
 
   @Test
+  void keepingAnExistingRecordingNeverWritesAnUnusedReplacementBlob() {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    store.create("c");
+    Replay.Exchange saved = store.add("c", draft("/a", OK));
+    long used = store.usedBytes();
+    assertNull(store.add("c", draft("/a", OK.replace("{}", "[]")), true));
+    assertEquals(List.of(saved), store.exchanges("c"));
+    assertEquals(used, store.usedBytes());
+    assertEquals(1, root.getChildObject(ReplayStore.KEY).getChildObject("blobs").byteArrayKeys().size());
+  }
+
+  @Test
+  void selectedProxyImportRechecksExistingRowsAndSupportsSnapshotUndo() {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    store.create("c");
+    var item = ProxyImportTest.item(1, 100, "/data", 200, "chosen");
+    var preview = ProxyImport.collect(ProxyImportTest.api(List.of(item)), ProxyImport.Options.defaults(),
+        List.of(), () -> false);
+    Replay.Draft before = new Replay.Draft("GET", "https", "api.test", 443, "/data", null,
+        OK.getBytes(StandardCharsets.UTF_8), "record");
+    Replay.Exchange savedAfterPreview = store.add("c", before);
+    var kept = ProxyImport.writeSelection(store, "c", preview.matches(), true, () -> false);
+    assertEquals(0, kept.added());
+    assertEquals(1, kept.kept());
+    assertEquals(List.of(savedAfterPreview), store.exchanges("c"));
+    var imported = ProxyImport.writeSelection(store, "c", preview.matches(), false, () -> false);
+    assertEquals(1, imported.added());
+    assertTrue(new String(store.response(store.exchanges("c").getFirst().responseHash()),
+        StandardCharsets.UTF_8).endsWith("chosen"));
+    assertEquals(List.of(savedAfterPreview), store.snapshotExchanges(store.snapshots("c").getFirst().id()));
+    store.restore("c", store.snapshots("c").getFirst().id());
+    assertEquals(List.of(savedAfterPreview), store.exchanges("c"));
+    var cancelled = ProxyImport.writeSelection(store, "c", preview.matches(), false, () -> true);
+    assertEquals(0, cancelled.added());
+    assertEquals(List.of(savedAfterPreview), store.exchanges("c"));
+  }
+
+  @Test
   void removeCollectsUnreferencedBlobs() {
     ReplayStore store = new ReplayStore(root, 1 << 20);
     store.create("c");

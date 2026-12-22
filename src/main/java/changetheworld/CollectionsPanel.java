@@ -528,36 +528,49 @@ final class CollectionsPanel extends JPanel {
   }
 
   private void importHistory() {
-    String contains = JOptionPane.showInputDialog(this,
-        "Import Proxy history items whose host contains (empty = all):", "");
-    if (contains == null) return;
-    String needle = contains.trim().toLowerCase(Locale.ROOT);
+    if (store() == null) return;
+    String name = replayer.config().collection();
     work.background(() -> {
-      List<HttpRequestResponse> items = new ArrayList<>();
-      int[] taken = {0};
-      // filtered inside Burp and capped like a HAR import, so a huge project is never listed whole
-      for (var item : work.api.proxy().history(i -> {
-        if (taken[0] >= ReplayImport.MAX_HAR_ENTRIES || i.originalResponse() == null) return false;
-        if (!needle.isEmpty()
-            && !i.finalRequest().httpService().host().toLowerCase(Locale.ROOT).contains(needle))
-          return false;
-        taken[0]++;
-        return true;
-      })) {
-        items.add(HttpRequestResponse.httpRequestResponse(item.finalRequest(), item.originalResponse()));
+      ProxyImport.Options saved = ProxyImport.Options.defaults();
+      try {
+        if (work.store() != null) saved = work.store().loadProxyImport();
+      } catch (RuntimeException invalid) {
+        work.diagnostics.message("Saved Proxy import rules are invalid; using defaults", true);
       }
-      work.onEdt(() -> {
-        if (items.isEmpty()) {
-          toast("No Proxy history items with a response match");
-          return;
+      ProxyImport.Options options = saved;
+      work.onEdt(() -> showProxyImport(name, options));
+    });
+  }
+
+  private void showProxyImport(String name, ProxyImport.Options options) {
+    JDialog dialog = tracked(new JDialog(SwingUtilities.getWindowAncestor(this), "Import from Proxy history"));
+    ProxyImportPanel panel = new ProxyImportPanel(work, name, options, (chosen, settings) -> {
+      dialog.dispose();
+      work.background(() -> {
+        try {
+          ReplayStore store = replayer.store();
+          if (store == null) throw new IllegalStateException("Project storage unavailable");
+          var result = ProxyImport.writeSelection(store, name, chosen, settings.keepExisting(), work::isClosed);
+          String message = "Imported " + result.added() + " into " + name + " · kept " + result.kept()
+              + " existing · skipped " + result.skipped()
+              + (result.stopped() == null ? "" : " · stopped: " + result.stopped());
+          work.diagnostics.message(message, result.stopped() != null);
+          changed(message);
+        } catch (RuntimeException failed) {
+          // Some earlier selections may already have been written; always refresh the published index.
+          replayer.reindex();
+          work.onEdt(() -> fail("Proxy history import stopped: " + failed.getMessage()));
         }
-        String cap = items.size() >= ReplayImport.MAX_HAR_ENTRIES ? " (first " + items.size() + " only)" : "";
-        if (JOptionPane.showConfirmDialog(this, "Add " + items.size() + " items" + cap + " to collection "
-                + replayer.config().collection() + "? Repeated URLs keep the newest response.",
-                "Import from Proxy history", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION)
-          add(items, "history");
       });
     });
+    dialog.addWindowListener(new java.awt.event.WindowAdapter() {
+      @Override public void windowClosed(java.awt.event.WindowEvent e) { panel.close(); }
+    });
+    dialog.setContentPane(panel);
+    Rectangle screen = dialog.getGraphicsConfiguration().getBounds();
+    dialog.setSize(Math.min(1120, screen.width - 60), Math.min(760, screen.height - 80));
+    dialog.setLocationRelativeTo(this);
+    dialog.setVisible(true);
   }
 
   private void importHar() {

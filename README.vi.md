@@ -80,6 +80,16 @@ Kết nối trình duyệt → Burp và chứng chỉ HTTPS vẫn phải hoạt 
 
 Chi tiết đầy đủ ở README.md tiếng Anh.
 
+### Import Offline từ Proxy History
+
+Mở **Offline → Import → From Proxy history…** để lọc trước khi đưa bản ghi vào collection:
+
+- **Add rule**: lọc host, URL/path, method, header, query, cookie, body của request; hoặc status, Content-Type, header, body của response. Kết hợp **All rules (AND)** hoặc **Any rule (OR)** và tick **NOT** để loại trừ. Có Equals, Contains, Exists, Regex; preset thêm nhanh điều kiện 2xx, JSON hoặc body không rỗng.
+- Bấm **Preview matches** để xem trước. Chọn cách xử lý request lặp: ưu tiên **2xx có body** (mặc định), **mới nhất sau khi lọc**, **cũ nhất sau khi lọc**, hoặc **chọn thủ công**. Tick một bản sẽ bỏ tick bản khác của cùng request. Mới/cũ dựa trên thời điểm bắt request trong Proxy History, rồi đến ID.
+- **Keep existing recordings** mặc định bật để bảo vệ dữ liệu đã có, được kiểm tra lại khi ghi. Bỏ tick để thay thế; snapshot tự động giúp khôi phục. Đích import cố định theo collection lúc mở cửa sổ, và bộ lọc hợp lệ được nhớ riêng trong project.
+- Ví dụ: **Request host Contains `api.test`**, **Response status Equals `200`**, **Response body NOT Contains `expired`** sẽ loại response lỗi trước khi chọn bản trùng. Request có body khác nhau vẫn được lưu riêng.
+- Dữ liệu lấy từ response upstream gốc. Có thể giới hạn theo **Target scope**; preview tối đa 20.000 bản khớp. Body được xét trong 64 KiB đầu theo UTF-8; response hỗ trợ giải nén gzip/deflate. Encoding không hỗ trợ hoặc dữ liệu không đọc được sẽ không khớp, kể cả điều kiện NOT. Sửa rules/options cần preview lại trước khi import; đóng cửa sổ sẽ hủy lượt quét đang chạy.
+
 ## Không gian làm việc
 
 **Response** là tab mặc định, gồm **Content** để sửa nội dung và **Headers & cache** để đặt status, header, chính sách cache. **Match & conditions** gom host/path/port/method, query, Target scope và điều kiện; khu **Test saved rules** kiểm tra rule đã lưu mà không gửi request ra mạng. **New rule** và **Actions** nằm ngay trên danh sách rule; **Discard**, **Save** thống nhất ở góc dưới bên phải. Tên rule và tóm tắt phạm vi luôn hiện phía trên các tab. Thanh rule bên trái co giãn được hoặc ẩn bằng nút **Rules**. Activity mặc định thu gọn, mở bằng **Activity**. **Focus editor** ẩn cả hai panel và khôi phục khi tắt. **Ctrl+S / Cmd+S** để lưu rule.

@@ -2,6 +2,8 @@
 
 ## 0.5.6 — 2026-12-21
 
+- Added project-local Proxy history import rules for request/response metadata, headers and bodies, AND/OR and NOT conditions, presets and Target scope filtering.
+- Added an editable import preview with explicit repeated-request selection (prefer 2xx with body, newest/oldest match, or manual), capture-time ordering, protected existing recordings and a pre-import snapshot. Filters are applied before choosing a repeated response.
 - Fixed Router initialization failing with `Invalid service` when a saved host pattern was used as a service address for the Test sample. Regex/wildcard patterns now use a reserved sample host, exact hosts are validated without DNS, and native sample errors leave Original editable with an inline message.
 - Fixed overlapping enable/disable confirmations across Router, Offline, Workspace, clipboard and project transfer actions. The latest message replaces the previous one at the bottom right of the owning window.
 - Notifications stay inside the usable screen, handle long Unicode text, and release their windows, timers and listeners when dismissed, when their source tab hides, or on unload. Action labels remain visible before long names.

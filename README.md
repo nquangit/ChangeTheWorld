@@ -90,7 +90,7 @@ Notes: the original host must resolve (Burp resolves DNS before extensions see t
 
 The **Offline** tab keeps collections of recorded responses inside the Burp project and serves them without contacting the server.
 
-1. **Fill a collection**: *Import from Proxy history…* (filter by host), *Import HAR…*, or right-click requests → **ChangeTheWorld → Add to offline collection**. Responses are stored exactly as the server sent them, compressed, and each distinct body is stored once. Repeating a URL keeps the newest response.
+1. **Fill a collection**: *Import from Proxy history…* (request/response rules and preview), *Import HAR…*, or right-click requests → **ChangeTheWorld → Add to offline collection**. Raw responses are stored compressed, and each distinct response is stored once. Proxy imports let you choose which response to keep for a repeated request; other imports and live recording replace the existing recording for the same request.
 2. **Pick a mode**:
    - **Strict**: recorded requests are served locally. Anything else on a recorded host gets a local `504` (marked `X-CTW-Offline: miss`) and appears in the *Missing* list. It never goes to the network.
    - **Hybrid**: recorded requests are served locally. Misses go to the server and, with *Record misses* on, their responses are added to the collection.
@@ -99,7 +99,16 @@ The **Offline** tab keeps collections of recorded responses inside the Burp proj
    Only hosts present in the collection are affected; other traffic passes through untouched.
 3. **Go offline** switches to Strict and pins every recorded host to `127.0.0.1` in Burp's hostname resolution overrides. Burp resolves DNS before extensions see a request, so this makes recorded hosts work with no network at all. **Back online** switches to Hybrid and removes only the overrides CTW added.
 
-Matching uses method + scheme + host + port + path + query. Query parameter order is ignored, and the *Ignored query params* list (cache busters like `_`, `ts`, `cb`) is dropped. Several recordings of the same POST are told apart by request body; otherwise the newest wins. HEAD is answered from the GET recording. Upstream-mode mock rules still apply on top of a replayed response, so a recorded app can be tweaked without editing the recording. Replayed items get a `CTW replay <collection> #<id>` note in Proxy history.
+Matching uses method + scheme + host + port + path + query. Query parameter order is ignored, and the *Ignored query params* list (cache busters like `_`, `ts`, `cb`) is dropped. Several recordings of the same POST are told apart by request body; otherwise the newest stored recording wins. HEAD is answered from the GET recording. Upstream-mode mock rules still apply on top of a replayed response, so a recorded app can be tweaked without editing the recording. Replayed items get a `CTW replay <collection> #<id>` note in Proxy history.
+
+**Import from Proxy history**
+
+- Add rules for request host, URL, path/query, method, headers, query parameters, cookies and body; or response status, Content-Type, headers and body. Combine all rules (AND) or any rule (OR), with NOT per rule. Equals, Contains, Exists and Regex are available. Header names are case-insensitive; values are case-sensitive (`(?i)` enables case-insensitive regex searches).
+- Presets add rules for 2xx responses, JSON Content-Type or a non-empty response body. For example: **Request host contains `api.test`**, **Response status equals `200`**, and **Response body does not contain `expired`** excludes later error responses before duplicate selection.
+- Import uses original upstream responses and can be limited to Target scope. Body rules inspect the first 64 KiB as UTF-8; response rules decode gzip/deflate. Unsupported encodings or unavailable body data do not match, including NOT rules.
+- Click **Preview matches** before **Import selected**. Repeated requests can prefer a 2xx response with a body (default), the newest matching response, the oldest matching response, or manual selection. Newest/oldest use Proxy capture time, with history ID breaking ties. You can change the checked response; choosing another version unchecks the previous one.
+- **Keep existing recordings** is on by default and is checked again when writing. Turn it off to replace existing recordings; a snapshot preserves the collection before import. The destination is fixed when the dialog opens, and valid preview settings are remembered in the current Burp project.
+- A repeated request means the same method, scheme, host, port, raw path/query and request body. Different POST bodies remain separate. Preview is limited to the first 20,000 matches; narrow the rules if the limit is reached. Changing rules/options invalidates the preview and requires a new one. Closing the dialog cancels an outstanding scan. These rules apply to Proxy history import.
 
 **Versions and editing**
 - **Snapshots…** freezes the collection under a name (for example `v1.2`), compares a snapshot with the current state, restores it, or deletes it. Before every delete, import or restore CTW takes an automatic snapshot. The newest 10 automatic snapshots are kept, so there is nothing to clean up by hand. Snapshots share stored bodies, so they cost almost no space.

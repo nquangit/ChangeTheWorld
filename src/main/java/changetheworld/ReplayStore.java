@@ -252,8 +252,17 @@ final class ReplayStore {
   }
 
   synchronized Replay.Exchange add(String collection, Replay.Draft d) {
+    return add(collection, d, false);
+  }
+
+  /** Null means an existing recording was protected; the check and insertion share the store lock. */
+  synchronized Replay.Exchange add(String collection, Replay.Draft d, boolean keepExisting) {
     Coll c = get(collection);
     String bodyHash = d.requestBody().length == 0 ? "" : sha256(d.requestBody());
+    if (keepExisting && c.exchanges.values().stream().anyMatch(e ->
+        e.method().equals(d.method()) && e.scheme().equalsIgnoreCase(d.scheme())
+            && e.host().equalsIgnoreCase(d.host()) && e.port() == d.port()
+            && e.path().equals(d.path()) && e.requestBodyHash().equals(bodyHash))) return null;
     return insert(c, exchange(UUID.randomUUID().toString(), d.method(), d.scheme(), d.host(),
         d.port(), d.path(), bodyHash, d.rawResponse(), System.currentTimeMillis(), d.source()));
   }
@@ -479,7 +488,7 @@ final class ReplayStore {
     }
   }
 
-  private static String sha256(byte[] b) {
+  static String sha256(byte[] b) {
     try {
       return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(b));
     } catch (NoSuchAlgorithmException e) {
