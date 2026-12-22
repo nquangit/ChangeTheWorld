@@ -5,7 +5,6 @@ import static org.mockito.Mockito.*;
 
 import burp.api.montoya.MontoyaApi;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 
@@ -20,20 +19,16 @@ class ProxyImportPanelTest {
     var result = ProxyImport.collect(ProxyImportTest.api(List.of(first, second, other)), options,
         List.of(), () -> false);
     Workspace work = new Workspace(mock(MontoyaApi.class, RETURNS_DEEP_STUBS));
-    AtomicInteger imported = new AtomicInteger();
     try {
       SwingUtilities.invokeAndWait(() -> {
         ProxyImportPanel panel = new ProxyImportPanel(work, "Default", options,
-            (chosen, settings) -> imported.set(chosen.size()));
+            resultIgnored -> fail("Selection does not start an import"), () -> {});
         assertFalse(panel.importButton.isEnabled());
         panel.present(result, options);
         assertTrue(panel.importButton.isEnabled());
         // Newest first: other, second, first. Choosing first replaces only second.
         panel.previewTable.getModel().setValueAt(true, 2, 0);
         assertEquals(List.of(3, 1), panel.selectedCandidates().stream().map(ProxyImport.Candidate::id).toList());
-        panel.importButton.doClick();
-        assertEquals(2, imported.get());
-        panel.present(result, options);
         panel.policy.setSelectedItem(ProxyImport.Policy.MANUAL);
         assertFalse(panel.importButton.isEnabled());
         assertEquals(0, panel.previewTable.getRowCount());
@@ -53,7 +48,7 @@ class ProxyImportPanelTest {
     Workspace work = new Workspace(mock(MontoyaApi.class, RETURNS_DEEP_STUBS));
     try {
       SwingUtilities.invokeAndWait(() -> {
-        ProxyImportPanel panel = new ProxyImportPanel(work, "Default", options, (items, settings) -> fail());
+        ProxyImportPanel panel = new ProxyImportPanel(work, "Default", options, ignored -> fail(), () -> {});
         panel.present(result, options);
         assertFalse(panel.previewTable.getModel().isCellEditable(0, 0));
         panel.previewTable.getModel().setValueAt(true, 0, 0);
@@ -74,7 +69,7 @@ class ProxyImportPanelTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         ProxyImportPanel panel = new ProxyImportPanel(work, "Default", settings,
-            (items, options) -> fail("An edited rule requires a new preview"));
+            ignored -> fail("An edited rule requires a new preview"), () -> {});
         panel.present(result, settings);
         assertTrue(panel.rulesTable.editCellAt(0, 4));
         ((javax.swing.JTextField) panel.rulesTable.getEditorComponent()).setText("201");
@@ -115,7 +110,7 @@ class ProxyImportPanelTest {
         try {
           String laf = System.getProperty("ctw.laf");
           if (laf != null) javax.swing.UIManager.setLookAndFeel(laf);
-          ProxyImportPanel panel = new ProxyImportPanel(work, "Shop API", options, (chosen, settings) -> {});
+          ProxyImportPanel panel = new ProxyImportPanel(work, "Shop API", options, ignored -> {}, () -> {});
           panel.present(result, options);
           for (int width : new int[] {1120, 760}) {
             panel.setSize(width, 710);

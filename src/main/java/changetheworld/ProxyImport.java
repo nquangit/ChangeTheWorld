@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.InflaterInputStream;
@@ -112,9 +113,17 @@ final class ProxyImport {
   }
 
   record ImportResult(int added, int kept, int skipped, String stopped) {}
+  record ScanProgress(int scanned, int matched, int filtered, int unusable) {}
+  record WriteProgress(int processed, int total, int added, int kept, int skipped) {}
 
   static ImportResult writeSelection(ReplayStore store, String collection, List<Candidate> selected,
       boolean keepExisting, BooleanSupplier cancelled) {
+    return writeSelection(store, collection, selected, keepExisting, cancelled, progress -> {});
+  }
+
+  static ImportResult writeSelection(ReplayStore store, String collection, List<Candidate> selected,
+      boolean keepExisting, BooleanSupplier cancelled, Consumer<WriteProgress> progress) {
+    progress.accept(new WriteProgress(0, selected.size(), 0, 0, 0));
     if (!store.collections().contains(collection))
       throw new IllegalArgumentException("Destination collection no longer exists");
     Set<Key> unique = new HashSet<>();
@@ -126,22 +135,27 @@ final class ProxyImport {
     if (keepExisting) store.exchanges(collection).forEach(e -> existing.add(Key.of(e)));
     for (Candidate candidate : selected) {
       if (cancelled.getAsBoolean()) return new ImportResult(added, kept, skipped, "cancelled");
-      if (keepExisting && existing.contains(candidate.key())) { kept++; continue; }
-      Replay.Draft draft;
-      try { draft = candidate.draft(); }
-      catch (RuntimeException unusable) { skipped++; continue; }
-      if (cancelled.getAsBoolean()) return new ImportResult(added, kept, skipped, "cancelled");
-      if (!snapshot) {
-        // Abort on snapshot failure rather than overwrite recordings without the promised undo point.
-        if (store.count(collection) > 0) store.snapshot(collection, "Before Proxy history import", true);
-        snapshot = true;
-      }
       try {
-        if (store.add(collection, draft, keepExisting) == null) kept++;
-        else added++;
-      } catch (Replay.QuotaExceeded full) {
-        return new ImportResult(added, kept, skipped, "storage full");
-      } catch (RuntimeException unusable) { skipped++; }
+        if (keepExisting && existing.contains(candidate.key())) { kept++; continue; }
+        Replay.Draft draft;
+        try { draft = candidate.draft(); }
+        catch (RuntimeException unusable) { skipped++; continue; }
+        if (cancelled.getAsBoolean()) return new ImportResult(added, kept, skipped, "cancelled");
+        if (!snapshot) {
+          // Abort on snapshot failure rather than overwrite recordings without the promised undo point.
+          if (store.count(collection) > 0) store.snapshot(collection, "Before Proxy history import", true);
+          snapshot = true;
+        }
+        if (cancelled.getAsBoolean()) return new ImportResult(added, kept, skipped, "cancelled");
+        try {
+          if (store.add(collection, draft, keepExisting) == null) kept++;
+          else added++;
+        } catch (Replay.QuotaExceeded full) {
+          return new ImportResult(added, kept, skipped, "storage full");
+        } catch (RuntimeException unusable) { skipped++; }
+      } finally {
+        progress.accept(new WriteProgress(added + kept + skipped, selected.size(), added, kept, skipped));
+      }
     }
     return new ImportResult(added, kept, skipped, null);
   }
@@ -168,11 +182,17 @@ final class ProxyImport {
 
   static Preview collect(MontoyaApi api, Options options, List<Replay.Exchange> existing,
       BooleanSupplier cancelled) {
+    return collect(api, options, existing, cancelled, progress -> {});
+  }
+
+  static Preview collect(MontoyaApi api, Options options, List<Replay.Exchange> existing,
+      BooleanSupplier cancelled, Consumer<ScanProgress> progress) {
     List<Compiled> rules = options.rules().stream().map(rule -> new Compiled(rule,
         rule.operator() == MatchCondition.Operator.REGEX ? Pattern.compile(rule.value()) : null)).toList();
     List<Candidate> matched = new ArrayList<>();
     int[] counts = new int[3]; // scanned, filtered, unusable
     boolean[] capped = {false};
+    progress.accept(new ScanProgress(0, 0, 0, 0));
     // Filter inside Burp so the complete history is never copied into a Java list.
     api.proxy().history(item -> {
       if (cancelled.getAsBoolean()) return false;
@@ -203,6 +223,8 @@ final class ProxyImport {
       } catch (RuntimeException badItem) {
         counts[2]++;
         return false;
+      } finally {
+        progress.accept(new ScanProgress(counts[0], matched.size(), counts[1], counts[2]));
       }
     });
     if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
@@ -214,6 +236,7 @@ final class ProxyImport {
     Map<Key, Candidate> winners = new HashMap<>();
     if (options.policy() != Policy.MANUAL) {
       for (Candidate candidate : matched) {
+        if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
         if (options.keepExisting() && existingKeys.contains(candidate.key())) continue;
         winners.merge(candidate.key(), candidate, (a, b) ->
             (options.policy() == Policy.OLDEST ? preferred.compare(a, b) <= 0 : preferred.compare(a, b) >= 0)

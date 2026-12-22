@@ -544,25 +544,15 @@ final class CollectionsPanel extends JPanel {
 
   private void showProxyImport(String name, ProxyImport.Options options) {
     JDialog dialog = tracked(new JDialog(SwingUtilities.getWindowAncestor(this), "Import from Proxy history"));
-    ProxyImportPanel panel = new ProxyImportPanel(work, name, options, (chosen, settings) -> {
-      dialog.dispose();
-      work.background(() -> {
-        try {
-          ReplayStore store = replayer.store();
-          if (store == null) throw new IllegalStateException("Project storage unavailable");
-          var result = ProxyImport.writeSelection(store, name, chosen, settings.keepExisting(), work::isClosed);
-          String message = "Imported " + result.added() + " into " + name + " · kept " + result.kept()
-              + " existing · skipped " + result.skipped()
-              + (result.stopped() == null ? "" : " · stopped: " + result.stopped());
-          work.diagnostics.message(message, result.stopped() != null);
-          changed(message);
-        } catch (RuntimeException failed) {
-          // Some earlier selections may already have been written; always refresh the published index.
-          replayer.reindex();
-          work.onEdt(() -> fail("Proxy history import stopped: " + failed.getMessage()));
-        }
-      });
-    });
+    ProxyImportPanel panel = new ProxyImportPanel(work, name, options, result -> {
+      String message = "Imported " + result.added() + " into " + name + " · kept " + result.kept()
+          + " existing · skipped " + result.skipped()
+          + (result.stopped() == null ? "" : " · stopped: " + result.stopped());
+      work.diagnostics.message(message, result.stopped() != null);
+      seen = -1;
+      poll();
+      toast(message);
+    }, dialog::dispose);
     dialog.addWindowListener(new java.awt.event.WindowAdapter() {
       @Override public void windowClosed(java.awt.event.WindowEvent e) { panel.close(); }
     });

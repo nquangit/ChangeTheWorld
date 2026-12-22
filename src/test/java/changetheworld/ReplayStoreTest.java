@@ -164,6 +164,25 @@ class ReplayStoreTest {
   }
 
   @Test
+  void importProgressCountsCompletedItemsAndCancelPreservesThePartialResult() {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    store.create("c");
+    var preview = ProxyImport.collect(ProxyImportTest.api(List.of(
+        ProxyImportTest.item(1, 100, "/one", 200, "one"),
+        ProxyImportTest.item(2, 200, "/two", 200, "two"))),
+        ProxyImport.Options.defaults(), List.of(), () -> false);
+    var cancel = new java.util.concurrent.atomic.AtomicBoolean();
+    var events = new ArrayList<ProxyImport.WriteProgress>();
+    var result = ProxyImport.writeSelection(store, "c", preview.matches(), false, cancel::get, event -> {
+      events.add(event);
+      if (event.added() == 1) cancel.set(true);
+    });
+    assertEquals(new ProxyImport.ImportResult(1, 0, 0, "cancelled"), result);
+    assertEquals(new ProxyImport.WriteProgress(1, 2, 1, 0, 0), events.getLast());
+    assertEquals(1, store.count("c"));
+  }
+
+  @Test
   void removeCollectsUnreferencedBlobs() {
     ReplayStore store = new ReplayStore(root, 1 << 20);
     store.create("c");

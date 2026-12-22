@@ -228,4 +228,20 @@ class ProxyImportTest {
     assertEquals(Set.of(2), ProxyImport.collect(api(List.of(b, a)), settings, List.of(), () -> false).selectedIds());
     assertEquals(Set.of(2), ProxyImport.collect(api(List.of(a, b)), settings, List.of(), () -> false).selectedIds());
   }
+
+  @Test
+  void reportsScanProgressAndCancellationDoesNotPublishACompletedPreview() {
+    var a = item(1, 100, "/a", 200, "ok");
+    var b = item(2, 200, "/b", 401, "expired");
+    var rule = rule(ProxyImport.Field.RESPONSE_STATUS, "", MatchCondition.Operator.EQUALS, "200", false);
+    var settings = options(List.of(rule), false, ProxyImport.Policy.NEWEST, false, false);
+    var progress = new ArrayList<ProxyImport.ScanProgress>();
+    ProxyImport.collect(api(List.of(a, b)), settings, List.of(), () -> false, progress::add);
+    assertEquals(new ProxyImport.ScanProgress(2, 1, 1, 0), progress.getLast());
+    var cancel = new java.util.concurrent.atomic.AtomicBoolean();
+    assertThrows(java.util.concurrent.CancellationException.class, () -> ProxyImport.collect(
+        api(List.of(a, b)), settings, List.of(), cancel::get, value -> {
+          if (value.scanned() == 1) cancel.set(true);
+        }));
+  }
 }

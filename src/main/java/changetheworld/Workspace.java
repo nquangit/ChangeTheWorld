@@ -348,6 +348,10 @@ public final class Workspace implements AutoCloseable {
   }
 
   public void background(Runnable task) {
+    background(task, message -> { if (panel != null) panel.error(message); });
+  }
+
+  void background(Runnable task, java.util.function.Consumer<String> onEdtError) {
     if (closed.get()) return;
     try {
       io.execute(
@@ -360,8 +364,7 @@ public final class Workspace implements AutoCloseable {
                     "Background operation failed (" + e.getClass().getSimpleName() + ")", true);
                 onEdt(
                     () -> {
-                      if (panel != null)
-                        panel.error(
+                      onEdtError.accept(
                             "Operation failed: "
                                 + e.getClass().getSimpleName()
                                 + ". Check file permissions and configuration.");
@@ -372,7 +375,7 @@ public final class Workspace implements AutoCloseable {
       diagnostics.message("I/O queue full; operation not queued. Retry the action.", true);
       onEdt(
           () -> {
-            if (panel != null) panel.error("I/O queue full. Retry the action.");
+            onEdtError.accept("I/O queue full. Retry the action.");
           });
     }
   }
