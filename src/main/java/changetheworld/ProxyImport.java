@@ -133,7 +133,10 @@ final class ProxyImport {
     boolean snapshot = false;
     Set<Key> existing = new HashSet<>();
     if (keepExisting) store.exchanges(collection).forEach(e -> existing.add(Key.of(e)));
-    for (Candidate candidate : selected) {
+    // Preview is newest-first, but replay falls back to the most recently stored recording.
+    List<Candidate> ordered = selected.stream().sorted(
+        Comparator.comparing(Candidate::time).thenComparingInt(Candidate::id)).toList();
+    for (Candidate candidate : ordered) {
       if (cancelled.getAsBoolean()) return new ImportResult(added, kept, skipped, "cancelled");
       try {
         if (keepExisting && existing.contains(candidate.key())) { kept++; continue; }

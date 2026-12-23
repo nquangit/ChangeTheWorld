@@ -12,6 +12,9 @@ import java.util.*;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class ReplayStoreTest {
   private MontoyaObjectFactory previous;
@@ -196,6 +199,49 @@ class ReplayStoreTest {
     assertEquals(1, result.added());
     assertEquals(List.of("Default"), store.collections());
     assertEquals(1, store.count("Default"));
+  }
+
+  static java.util.stream.Stream<Arguments> equivalentReplayRequests() {
+    return java.util.stream.Stream.of(
+        Arguments.of("GET", "/data?_=1", "/data?_=2", "/data?_=3", "", "", "", 200L),
+        Arguments.of("GET", "/data?b=2&a=1", "/data?a=1&b=2", "/data?b=2&a=1", "", "", "", 200L),
+        Arguments.of("POST", "/data", "/data", "/data", "old-body", "new-body", "other-body", 200L),
+        Arguments.of("GET", "/data?_=1", "/data?_=2", "/data?_=3", "", "", "", 100L));
+  }
+
+  @ParameterizedTest
+  @MethodSource("equivalentReplayRequests")
+  void proxyImportsPreserveCaptureOrderForEquivalentReplayKeys(String method, String oldPath,
+      String newPath, String lookup, String oldBody, String newBody, String lookupBody, long newerTime) {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    store.create("c");
+    var older = ProxyImportTest.item(1, 100, oldPath, 200, "older");
+    var newer = ProxyImportTest.item(2, newerTime, newPath, 200, "newer");
+    var oldRequest = older.finalRequest();
+    var newRequest = newer.finalRequest();
+    when(oldRequest.method()).thenReturn(method);
+    when(newRequest.method()).thenReturn(method);
+    doReturn(ProxyImportTest.bytes(oldBody.getBytes(StandardCharsets.UTF_8))).when(oldRequest).body();
+    doReturn(ProxyImportTest.bytes(newBody.getBytes(StandardCharsets.UTF_8))).when(newRequest).body();
+    var preview = ProxyImport.collect(ProxyImportTest.api(List.of(older, newer)),
+        ProxyImport.Options.defaults(), List.of(), () -> false);
+    assertEquals(List.of(2, 1), preview.matches().stream().map(ProxyImport.Candidate::id).toList());
+    ProxyImport.writeSelection(store, "c", preview.matches(), false, () -> false);
+    var exchanges = store.exchanges("c");
+    var oldExchange = exchanges.stream().filter(e -> new String(store.response(e.responseHash()),
+        StandardCharsets.UTF_8).endsWith("older")).findFirst().orElseThrow();
+    var newExchange = exchanges.stream().filter(e -> new String(store.response(e.responseHash()),
+        StandardCharsets.UTF_8).endsWith("newer")).findFirst().orElseThrow();
+    assertTrue(newExchange.recordedAt() > oldExchange.recordedAt(), "Storage order must follow capture time and history ID");
+    ReplayStore reloaded = new ReplayStore(root, 1 << 20);
+    Replayer replayer = new Replayer(reloaded, Runnable::run);
+    replayer.update(Replayer.Config.empty().with(Replay.Mode.STRICT, "c", null, true, null));
+    var hit = assertInstanceOf(Replayer.Hit.class, replayer.decide(
+        new Rule.Request("https", "api.test", 443, method, lookup),
+        burp.api.montoya.core.ToolType.PROXY, () -> lookupBody.getBytes(StandardCharsets.UTF_8)));
+    assertTrue(new String(hit.raw(), StandardCharsets.UTF_8).endsWith("newer"));
+    var later = reloaded.add("c", draft("/later", OK));
+    assertTrue(later.recordedAt() > newExchange.recordedAt(), "Ordering must remain stable after reload");
   }
 
   @Test

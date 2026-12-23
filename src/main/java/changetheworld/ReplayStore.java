@@ -56,6 +56,7 @@ final class ReplayStore {
   private volatile long used; // written under the lock, read lock-free by the UI
   private long cached;
   private long lastSnapshot;
+  private long lastRecordedAt;
 
   ReplayStore(PersistedObject root, long quotaBytes) {
     this.quota = quotaBytes;
@@ -106,6 +107,7 @@ final class ReplayStore {
         if (e == null || !k.equals("e." + e.id()) || !blobSizes.containsKey(e.responseHash()))
           continue;
         into.put(e.id(), e);
+        lastRecordedAt = Math.max(lastRecordedAt, e.recordedAt());
         refs.merge(e.responseHash(), 1, Integer::sum);
       } catch (RuntimeException ignored) {
         // one bad entry never breaks loading
@@ -264,7 +266,7 @@ final class ReplayStore {
             && e.host().equalsIgnoreCase(d.host()) && e.port() == d.port()
             && e.path().equals(d.path()) && e.requestBodyHash().equals(bodyHash))) return null;
     return insert(c, exchange(UUID.randomUUID().toString(), d.method(), d.scheme(), d.host(),
-        d.port(), d.path(), bodyHash, d.rawResponse(), System.currentTimeMillis(), d.source()));
+        d.port(), d.path(), bodyHash, d.rawResponse(), nextRecordedAt(), d.source()));
   }
 
   /** Imports a recording keeping its identity, time and source; raw must hash to responseHash. */
@@ -282,7 +284,7 @@ final class ReplayStore {
     Replay.Exchange old = c.exchanges.get(exchangeId);
     if (old == null) throw new IllegalArgumentException("No exchange " + exchangeId);
     Replay.Exchange e = exchange(old.id(), old.method(), old.scheme(), old.host(), old.port(),
-        old.path(), old.requestBodyHash(), raw, System.currentTimeMillis(), "edited");
+        old.path(), old.requestBodyHash(), raw, nextRecordedAt(), "edited");
     refs.merge(e.responseHash(), 1, Integer::sum); // before release: the hash may be unchanged
     release(old.responseHash());
     c.obj.setString("e." + e.id(), GSON.toJson(e));
@@ -312,12 +314,19 @@ final class ReplayStore {
   private Replay.Exchange insert(Coll c, Replay.Exchange e) {
     c.obj.setString("e." + e.id(), GSON.toJson(e));
     c.exchanges.put(e.id(), e);
+    lastRecordedAt = Math.max(lastRecordedAt, e.recordedAt());
     refs.merge(e.responseHash(), 1, Integer::sum);
     // newest wins: drop older recordings of the same request in this collection
     for (Replay.Exchange old : List.copyOf(c.exchanges.values())) {
       if (old != e && sameRequest(old, e)) removeEntry(c, old);
     }
     return e;
+  }
+
+  /** Preserve add/edit order even within one millisecond and after reopening the project. */
+  private long nextRecordedAt() {
+    lastRecordedAt = Math.max(System.currentTimeMillis(), Math.incrementExact(lastRecordedAt));
+    return lastRecordedAt;
   }
 
   private Snap takeSnap(Coll c, String name, boolean auto) {

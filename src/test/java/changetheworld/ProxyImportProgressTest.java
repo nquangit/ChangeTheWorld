@@ -106,7 +106,7 @@ class ProxyImportProgressTest {
     var api = ProxyImportTest.api(List.of(one, two));
     var settings = ProxyImport.Options.defaults();
     var preview = ProxyImport.collect(api, settings, List.of(), () -> false);
-    var response = one.originalResponse();
+    var response = two.originalResponse();
     var raw = response.toByteArray();
     CountDownLatch second = new CountDownLatch(1), release = new CountDownLatch(1), completed = new CountDownLatch(1);
     AtomicReference<ProxyImport.ImportResult> result = new AtomicReference<>();
