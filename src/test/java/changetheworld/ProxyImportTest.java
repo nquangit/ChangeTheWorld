@@ -16,6 +16,8 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ProxyImportTest {
   static ByteArray bytes(byte[] data) {
@@ -237,11 +239,55 @@ class ProxyImportTest {
     var settings = options(List.of(rule), false, ProxyImport.Policy.NEWEST, false, false);
     var progress = new ArrayList<ProxyImport.ScanProgress>();
     ProxyImport.collect(api(List.of(a, b)), settings, List.of(), () -> false, progress::add);
-    assertEquals(new ProxyImport.ScanProgress(2, 1, 1, 0), progress.getLast());
+    assertEquals(new ProxyImport.ScanProgress(2, 1, 1, 0, 0), progress.getLast());
     var cancel = new java.util.concurrent.atomic.AtomicBoolean();
     assertThrows(java.util.concurrent.CancellationException.class, () -> ProxyImport.collect(
         api(List.of(a, b)), settings, List.of(), cancel::get, value -> {
           if (value.scanned() == 1) cancel.set(true);
         }));
+  }
+
+  @Test
+  void slowBodyReadsDoNotConsumeTheRegexEvaluationBudget() {
+    var item = item(1, 100, "/data", 200, "chosen");
+    var body = item.originalResponse().body();
+    var bytes = body.getBytes();
+    when(body.getBytes()).thenAnswer(call -> {
+      Thread.sleep(100); // Reproduce a slow native body read before regex evaluation starts.
+      return bytes;
+    });
+    var regex = rule(ProxyImport.Field.RESPONSE_BODY, "", MatchCondition.Operator.REGEX, "chosen", false);
+    var result = ProxyImport.collect(api(List.of(item)), options(List.of(regex), false,
+        ProxyImport.Policy.NEWEST, false, false), List.of(), () -> false);
+    assertEquals(1, result.matches().size());
+    assertEquals(0, result.filtered());
+    assertEquals(0, result.regexTimeouts());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void regexTimeoutsAreReportedSeparatelyAndNeverPassViaNot(boolean negate) {
+    var item = item(1, 100, "/data", 200, "a".repeat(16_384) + "!");
+    var regex = rule(ProxyImport.Field.RESPONSE_BODY, "", MatchCondition.Operator.REGEX, "(a+)+$", negate);
+    var progress = new ArrayList<ProxyImport.ScanProgress>();
+    var result = org.junit.jupiter.api.Assertions.assertTimeout(java.time.Duration.ofSeconds(2), () ->
+        ProxyImport.collect(api(List.of(item)), options(List.of(regex), false,
+            ProxyImport.Policy.NEWEST, false, false), List.of(), () -> false, progress::add));
+    assertTrue(result.matches().isEmpty());
+    assertEquals(1, result.regexTimeouts());
+    assertEquals(0, result.filtered());
+    assertEquals(1, progress.getLast().regexTimeouts());
+  }
+
+  @Test
+  void anotherOrConditionCanStillMatchWhileARegexTimeoutIsReported() {
+    var item = item(1, 100, "/data", 200, "a".repeat(16_384) + "!");
+    var regex = rule(ProxyImport.Field.RESPONSE_BODY, "", MatchCondition.Operator.REGEX, "(a+)+$", true);
+    var status = rule(ProxyImport.Field.RESPONSE_STATUS, "", MatchCondition.Operator.EQUALS, "200", false);
+    var result = ProxyImport.collect(api(List.of(item)), options(List.of(regex, status), true,
+        ProxyImport.Policy.NEWEST, false, false), List.of(), () -> false);
+    assertEquals(1, result.matches().size());
+    assertEquals(1, result.regexTimeouts());
+    assertEquals(0, result.filtered());
   }
 }

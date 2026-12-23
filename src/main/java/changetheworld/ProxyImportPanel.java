@@ -25,7 +25,7 @@ final class ProxyImportPanel extends JPanel implements AutoCloseable {
   private final Runnable dismiss;
   private final AtomicLong revision = new AtomicLong();
   private final AtomicBoolean cancelRequested = new AtomicBoolean();
-  private final AtomicReference<ProxyImport.ScanProgress> scanProgress = new AtomicReference<>(new ProxyImport.ScanProgress(0, 0, 0, 0));
+  private final AtomicReference<ProxyImport.ScanProgress> scanProgress = new AtomicReference<>(new ProxyImport.ScanProgress(0, 0, 0, 0, 0));
   private final AtomicReference<ProxyImport.WriteProgress> writeProgress = new AtomicReference<>(new ProxyImport.WriteProgress(0, 0, 0, 0, 0));
   private enum Task { NONE, APPLYING, IMPORTING }
   private Task task = Task.NONE;
@@ -222,7 +222,7 @@ final class ProxyImportPanel extends JPanel implements AutoCloseable {
     catch (RuntimeException invalid) { setStatus(invalid.getMessage()); return; }
     invalidatePreview();
     long token = revision.incrementAndGet();
-    scanProgress.set(new ProxyImport.ScanProgress(0, 0, 0, 0));
+    scanProgress.set(new ProxyImport.ScanProgress(0, 0, 0, 0, 0));
     begin(Task.APPLYING);
     work.background(() -> {
       try {
@@ -291,7 +291,8 @@ final class ProxyImportPanel extends JPanel implements AutoCloseable {
     if (task == Task.APPLYING) {
       var value = scanProgress.get();
       setStatus(prefix + " · " + value.scanned() + " scanned · " + value.matched()
-          + " matched · " + value.filtered() + " filtered · " + value.unusable() + " unavailable");
+          + " matched · " + value.filtered() + " filtered · " + value.unusable() + " unavailable"
+          + timeoutCount(value.regexTimeouts()));
       progress.setString(value.scanned() + " scanned · total history size unknown");
     } else {
       var value = writeProgress.get();
@@ -397,8 +398,12 @@ final class ProxyImportPanel extends JPanel implements AutoCloseable {
     progress.setValue(1);
     progress.setString("Rules applied · " + count + " selected");
     setStatus("Ready to import · " + current.matches().size() + " matched · " + current.filtered() + " filtered · "
-        + current.unusable() + " unavailable · " + count + " selected"
+        + current.unusable() + " unavailable · " + count + " selected" + timeoutCount(current.regexTimeouts())
         + (current.capped() ? " · first " + ProxyImport.MAX_ITEMS + " matches only; narrow the rules" : ""));
+  }
+
+  private static String timeoutCount(int count) {
+    return count == 0 ? "" : " · " + count + " regex timeouts";
   }
 
   @Override public void close() {

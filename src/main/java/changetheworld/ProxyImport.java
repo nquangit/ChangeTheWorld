@@ -20,6 +20,7 @@ import java.util.zip.InflaterInputStream;
 final class ProxyImport {
   static final int MAX_ITEMS = ReplayImport.MAX_HAR_ENTRIES;
   private static final int BODY_LIMIT = MatchInput.MAX_BODY_BYTES;
+  private static final long REGEX_BUDGET_NANOS = 50_000_000L;
   private static final Gson JSON = new Gson();
 
   enum Field {
@@ -104,7 +105,7 @@ final class ProxyImport {
   }
 
   record Preview(List<Candidate> matches, Set<Integer> selectedIds, Set<Key> existingKeys,
-      int scanned, int filtered, int unusable, boolean capped) {
+      int scanned, int filtered, int unusable, int regexTimeouts, boolean capped) {
     Preview {
       matches = List.copyOf(matches);
       selectedIds = Set.copyOf(selectedIds);
@@ -113,7 +114,7 @@ final class ProxyImport {
   }
 
   record ImportResult(int added, int kept, int skipped, String stopped) {}
-  record ScanProgress(int scanned, int matched, int filtered, int unusable) {}
+  record ScanProgress(int scanned, int matched, int filtered, int unusable, int regexTimeouts) {}
   record WriteProgress(int processed, int total, int added, int kept, int skipped) {}
 
   static ImportResult writeSelection(ReplayStore store, String collection, List<Candidate> selected,
@@ -172,12 +173,19 @@ final class ProxyImport {
               ? values.stream().anyMatch(value -> !value.isEmpty()) : !values.isEmpty();
           case EQUALS -> values.stream().anyMatch(rule.value()::equals);
           case CONTAINS -> values.stream().anyMatch(value -> value.contains(rule.value()));
-          case REGEX -> values.stream().anyMatch(value ->
-              pattern.matcher(new TimedCharSequence(value, input.deadline)).find());
+          case REGEX -> {
+            // Reading/decoding the values is finished before the matching budget starts.
+            long deadline = System.nanoTime() + REGEX_BUDGET_NANOS;
+            yield values.stream().anyMatch(value ->
+                pattern.matcher(new TimedCharSequence(value, deadline)).find());
+          }
         };
         return rule.negate() ? !hit : hit;
-      } catch (IOException | RuntimeException | StackOverflowError unavailable) {
-        // Missing native data, unsupported encodings and regex timeouts never pass via NOT.
+      } catch (TimedCharSequence.Timeout | StackOverflowError timeout) {
+        input.regexTimedOut = true;
+        return false; // A timeout must not become a match through NOT.
+      } catch (IOException | RuntimeException unavailable) {
+        // Missing native data and unsupported encodings never pass via NOT.
         return false;
       }
     }
@@ -193,9 +201,9 @@ final class ProxyImport {
     List<Compiled> rules = options.rules().stream().map(rule -> new Compiled(rule,
         rule.operator() == MatchCondition.Operator.REGEX ? Pattern.compile(rule.value()) : null)).toList();
     List<Candidate> matched = new ArrayList<>();
-    int[] counts = new int[3]; // scanned, filtered, unusable
+    int[] counts = new int[4]; // scanned, filtered, unusable, items with regex timeouts
     boolean[] capped = {false};
-    progress.accept(new ScanProgress(0, 0, 0, 0));
+    progress.accept(new ScanProgress(0, 0, 0, 0, 0));
     // Filter inside Burp so the complete history is never copied into a Java list.
     api.proxy().history(item -> {
       if (cancelled.getAsBoolean()) return false;
@@ -215,7 +223,11 @@ final class ProxyImport {
             && (rules.isEmpty() || (options.matchAny()
                 ? rules.stream().anyMatch(rule -> rule.matches(input))
                 : rules.stream().allMatch(rule -> rule.matches(input))));
-        if (!accepted) { counts[1]++; return false; }
+        if (input.regexTimedOut) counts[3]++;
+        if (!accepted) {
+          if (!input.regexTimedOut) counts[1]++;
+          return false;
+        }
         var service = request.httpService();
         var body = request.body();
         Key key = new Key(request.method(), service.secure() ? "https" : "http", service.host(),
@@ -227,7 +239,7 @@ final class ProxyImport {
         counts[2]++;
         return false;
       } finally {
-        progress.accept(new ScanProgress(counts[0], matched.size(), counts[1], counts[2]));
+        progress.accept(new ScanProgress(counts[0], matched.size(), counts[1], counts[2], counts[3]));
       }
     });
     if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
@@ -249,14 +261,14 @@ final class ProxyImport {
     Set<Integer> selected = new HashSet<>();
     winners.values().forEach(candidate -> selected.add(candidate.id()));
     matched.sort(byTime.reversed());
-    return new Preview(matched, selected, existingKeys, counts[0], counts[1], counts[2], capped[0]);
+    return new Preview(matched, selected, existingKeys, counts[0], counts[1], counts[2], counts[3], capped[0]);
   }
 
   private static final class Input {
     final HttpRequest request;
     final HttpResponse response;
     final MatchInput requestInput;
-    final long deadline = System.nanoTime() + 50_000_000L;
+    boolean regexTimedOut;
     private String responseBody;
 
     Input(HttpRequest request, HttpResponse response) {
