@@ -39,7 +39,6 @@ class ProxyImportProgressTest {
     var data = ReplayStoreTest.fake();
     when(api.persistence().extensionData()).thenReturn(data);
     work = new Workspace(api);
-    work.replayer.store().createIfAbsent("Default");
     return data;
   }
 
@@ -175,6 +174,7 @@ class ProxyImportProgressTest {
   void applyingRulesDoesNotWriteUntilStartImportingIsClicked() throws Exception {
     var api = ProxyImportTest.api(List.of(ProxyImportTest.item(1, 100, "/data", 200, "one")));
     workspace(api);
+    assertTrue(work.replayer.store().collections().isEmpty(), "Start from a fresh project");
     SwingUtilities.invokeAndWait(() -> {
       panel = new ProxyImportPanel(work, "Default", ProxyImport.Options.defaults(), ignored -> {}, () -> {});
       panel.applyButton.doClick();

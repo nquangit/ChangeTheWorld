@@ -124,11 +124,11 @@ final class ProxyImport {
   static ImportResult writeSelection(ReplayStore store, String collection, List<Candidate> selected,
       boolean keepExisting, BooleanSupplier cancelled, Consumer<WriteProgress> progress) {
     progress.accept(new WriteProgress(0, selected.size(), 0, 0, 0));
-    if (!store.collections().contains(collection))
-      throw new IllegalArgumentException("Destination collection no longer exists");
+    if (cancelled.getAsBoolean()) return new ImportResult(0, 0, 0, "cancelled");
     Set<Key> unique = new HashSet<>();
     for (Candidate candidate : selected)
       if (!unique.add(candidate.key())) throw new IllegalArgumentException("Choose one response per request");
+    store.createIfAbsent(collection);
     int added = 0, kept = 0, skipped = 0;
     boolean snapshot = false;
     Set<Key> existing = new HashSet<>();

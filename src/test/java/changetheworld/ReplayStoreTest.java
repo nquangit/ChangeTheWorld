@@ -183,6 +183,22 @@ class ReplayStoreTest {
   }
 
   @Test
+  void proxyImportCreatesItsDestinationInAnEmptyProject() {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    var preview = ProxyImport.collect(ProxyImportTest.api(List.of(
+        ProxyImportTest.item(1, 100, "/data", 200, "chosen"))),
+        ProxyImport.Options.defaults(), List.of(), () -> false);
+    assertTrue(store.collections().isEmpty());
+    var cancelled = ProxyImport.writeSelection(store, "Default", preview.matches(), true, () -> true);
+    assertEquals("cancelled", cancelled.stopped());
+    assertTrue(store.collections().isEmpty());
+    var result = ProxyImport.writeSelection(store, "Default", preview.matches(), true, () -> false);
+    assertEquals(1, result.added());
+    assertEquals(List.of("Default"), store.collections());
+    assertEquals(1, store.count("Default"));
+  }
+
+  @Test
   void removeCollectsUnreferencedBlobs() {
     ReplayStore store = new ReplayStore(root, 1 << 20);
     store.create("c");

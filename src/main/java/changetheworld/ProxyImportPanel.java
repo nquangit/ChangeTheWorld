@@ -227,8 +227,9 @@ final class ProxyImportPanel extends JPanel implements AutoCloseable {
     work.background(() -> {
       try {
         ReplayStore store = work.replayer.store();
-        if (store == null || !store.collections().contains(collection))
-          throw new IllegalStateException("Destination collection is unavailable");
+        if (store == null) throw new IllegalStateException("Project storage unavailable");
+        if (cancelled(token)) throw new CancellationException();
+        store.createIfAbsent(collection);
         ProxyImport.Preview result = ProxyImport.collect(work.api, options, store.exchanges(collection),
             () -> cancelled(token), value -> { if (valid(token)) scanProgress.set(value); });
         if (cancelled(token)) throw new CancellationException();
