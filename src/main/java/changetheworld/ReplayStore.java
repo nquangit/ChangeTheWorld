@@ -38,6 +38,7 @@ final class ReplayStore {
   private static final Gson GSON = new Gson();
 
   private static final int AUTO_KEEP = 10;
+  private static final long MAX_CLOCK_SKEW = 86_400_000L; // one day
 
   private record Coll(String key, PersistedObject obj, Map<String, Replay.Exchange> exchanges) {}
 
@@ -107,7 +108,7 @@ final class ReplayStore {
         if (e == null || !k.equals("e." + e.id()) || !blobSizes.containsKey(e.responseHash()))
           continue;
         into.put(e.id(), e);
-        lastRecordedAt = Math.max(lastRecordedAt, e.recordedAt());
+        noteRecordedAt(e.recordedAt());
         refs.merge(e.responseHash(), 1, Integer::sum);
       } catch (RuntimeException ignored) {
         // one bad entry never breaks loading
@@ -314,7 +315,7 @@ final class ReplayStore {
   private Replay.Exchange insert(Coll c, Replay.Exchange e) {
     c.obj.setString("e." + e.id(), GSON.toJson(e));
     c.exchanges.put(e.id(), e);
-    lastRecordedAt = Math.max(lastRecordedAt, e.recordedAt());
+    noteRecordedAt(e.recordedAt());
     refs.merge(e.responseHash(), 1, Integer::sum);
     // newest wins: drop older recordings of the same request in this collection
     for (Replay.Exchange old : List.copyOf(c.exchanges.values())) {
@@ -323,9 +324,14 @@ final class ReplayStore {
     return e;
   }
 
+  /** Imported times are untrusted: one far in the future must not exhaust or skew the clock. */
+  private void noteRecordedAt(long at) {
+    if (at <= System.currentTimeMillis() + MAX_CLOCK_SKEW) lastRecordedAt = Math.max(lastRecordedAt, at);
+  }
+
   /** Preserve add/edit order even within one millisecond and after reopening the project. */
   private long nextRecordedAt() {
-    lastRecordedAt = Math.max(System.currentTimeMillis(), Math.incrementExact(lastRecordedAt));
+    lastRecordedAt = Math.max(System.currentTimeMillis(), lastRecordedAt + 1);
     return lastRecordedAt;
   }
 

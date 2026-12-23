@@ -396,4 +396,19 @@ class ReplayStoreTest {
     assertEquals(List.of("b", "renamed"), reloaded.collections());
     assertEquals(List.of(e), reloaded.exchanges("renamed"));
   }
+
+  @Test
+  void bogusImportedTimestampDoesNotBreakLaterWrites() {
+    PersistedObject root = fake();
+    ReplayStore store = new ReplayStore(root, 1L << 26);
+    store.create("Default");
+    byte[] raw = "HTTP/1.1 200 OK\r\n\r\nx".getBytes(StandardCharsets.UTF_8);
+    store.put("Default", new Replay.Exchange("a", "GET", "https", "api.test", 443, "/a", "", 200, "",
+        raw.length, ReplayStore.sha256(raw), Long.MAX_VALUE, "history"), raw);
+    Replay.Draft draft = new Replay.Draft("GET", "https", "api.test", 443, "/b", new byte[0], raw, "history");
+    long limit = System.currentTimeMillis() + 60_000;
+    assertTrue(store.add("Default", draft).recordedAt() < limit);
+    // The bogus time is persisted, so loading must ignore it too.
+    assertTrue(new ReplayStore(root, 1L << 26).add("Default", draft).recordedAt() < limit);
+  }
 }
