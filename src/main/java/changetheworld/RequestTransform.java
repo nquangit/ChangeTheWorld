@@ -1,5 +1,6 @@
 package changetheworld;
 
+import burp.api.montoya.core.ByteArray;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.http.message.params.HttpParameterType;
 import java.net.URLDecoder;
@@ -88,14 +89,15 @@ public record RequestTransform(
   public boolean matches(HttpRequest request) {
     if (!enabled) return false;
     for (Condition condition : conditions) {
-      boolean match = evaluate(condition, request);
+      List<String> values = values(condition.field(), condition.key(), request);
+      if (condition.field() == Field.BODY && values.isEmpty()) return false;
+      boolean match = evaluate(condition, values);
       if (condition.negate() ? match : !match) return false;
     }
     return true;
   }
 
-  private static boolean evaluate(Condition condition, HttpRequest request) {
-    List<String> values = values(condition.field(), condition.key(), request);
+  private static boolean evaluate(Condition condition, List<String> values) {
     if (condition.operator() == Operator.EXISTS)
       return condition.field() == Field.BODY
           ? !values.isEmpty() && !values.getFirst().isEmpty() : !values.isEmpty();
@@ -111,7 +113,7 @@ public record RequestTransform(
     return false;
   }
 
-  private static List<String> values(Field field, String key, HttpRequest request) {
+  static List<String> values(Field field, String key, HttpRequest request) {
     return switch (field) {
       case PATH -> List.of(request.pathWithoutQuery());
       case METHOD -> List.of(request.method());
@@ -132,9 +134,17 @@ public record RequestTransform(
 
   /** Throws on mutation failure, allowing the caller to drop rather than send a partial request. */
   public HttpRequest apply(HttpRequest request) {
+    return apply(request, ignored -> {});
+  }
+
+  HttpRequest apply(HttpRequest request, java.util.function.Consumer<String> skipped) {
     HttpRequest result = request;
-    for (Action action : actions)
-      if (skipReason(result, action) == null) result = apply(result, action);
+    for (int i = 0; i < actions.size(); i++) {
+      Action action = actions.get(i);
+      String reason = skipReason(result, action);
+      if (reason == null) result = apply(result, action);
+      else skipped.accept("replace #" + (i + 1) + ": " + reason);
+    }
     return result;
   }
 
@@ -198,9 +208,12 @@ public record RequestTransform(
           yield request; // binary/compressed/large bodies are skipped
         String body = decode(request.body().getBytes());
         String value = replace(body, a);
-        if (value.getBytes(StandardCharsets.UTF_8).length > MAX_RESULT_BYTES)
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_RESULT_BYTES)
           throw new IllegalArgumentException("Replacement body exceeds 16 MiB");
-        yield request.withBody(value);
+        HttpRequest changed = request.withBody(ByteArray.byteArray(bytes));
+        yield request.hasHeader("Content-Length")
+            ? changed.withUpdatedHeader("Content-Length", Integer.toString(bytes.length)) : changed;
       }
       default -> throw new IllegalArgumentException("Unsupported replace field");
     };
@@ -219,14 +232,14 @@ public record RequestTransform(
     return encoding != null && !encoding.isBlank() && !encoding.equalsIgnoreCase("identity");
   }
 
-  private static String decode(byte[] bytes) {
+  static String decode(byte[] bytes) {
     try {
       return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
           .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
     } catch (CharacterCodingException e) { return null; }
   }
 
-  private static String replace(String value, Action action) {
+  static String replace(String value, Action action) {
     String result = switch (action.mode()) {
       case SET -> action.replacement();
       case REMOVE -> "";
@@ -240,7 +253,7 @@ public record RequestTransform(
     return result;
   }
 
-  private static String replaceLiteral(String value, String find, String replacement) {
+  static String replaceLiteral(String value, String find, String replacement) {
     StringBuilder result = new StringBuilder();
     int start = 0, hit;
     while ((hit = value.indexOf(find, start)) >= 0) {
@@ -253,7 +266,7 @@ public record RequestTransform(
     return result.toString();
   }
 
-  private static String replaceRegex(String value, String find, String replacement) {
+  static String replaceRegex(String value, String find, String replacement) {
     var matcher = regex(Pattern.compile(find), value);
     StringBuffer result = new StringBuffer();
     while (matcher.find()) {

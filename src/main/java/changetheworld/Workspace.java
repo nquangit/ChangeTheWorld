@@ -56,12 +56,22 @@ public final class Workspace implements AutoCloseable {
   private volatile javax.swing.JTabbedPane tabs;
   private volatile SettingsPanel settings;
   private volatile Profiles.Library profiles = Profiles.Library.empty();
+  private final Replayer.Config startupReplay;
 
   public Workspace(MontoyaApi api) {
     this(api, api.scope()::isInScope);
   }
 
   public Workspace(MontoyaApi api, Predicate<String> inScope) {
+    this(api, inScope, false);
+  }
+
+  /** Burp's startup callback must not scan recorded payloads on its loading thread. */
+  public static Workspace forExtension(MontoyaApi api) {
+    return new Workspace(api, api.scope()::isInScope, true);
+  }
+
+  private Workspace(MontoyaApi api, Predicate<String> inScope, boolean deferReplayStore) {
     this.api = api;
     diagnostics = new Diagnostics(api.logging());
     engine =
@@ -78,14 +88,29 @@ public final class Workspace implements AutoCloseable {
           "Project persistence unavailable; session only. Export a project package before unloading.", true);
     }
     store = candidate;
-    ReplayStore replayStore = null;
-    if (store != null)
-      try {
-        replayStore = new ReplayStore(api.persistence().extensionData(), REPLAY_QUOTA);
-      } catch (RuntimeException e) {
-        diagnostics.message("Offline collections could not be loaded; replay disabled.", true);
-      }
-    replayer = new Replayer(replayStore, this::record, inScope);
+    replayer = new Replayer(deferReplayStore ? null : openReplayStore(), this::record, inScope);
+    startupReplay = deferReplayStore && store != null ? readStartupReplay() : null;
+    if (startupReplay != null) replayer.guardStrictStartup(startupReplay);
+  }
+
+  private Replayer.Config readStartupReplay() {
+    try {
+      return store.loadReplay();
+    } catch (RuntimeException e) {
+      diagnostics.message("Saved Offline settings could not be read at startup.", true);
+      return null;
+    }
+  }
+
+  private ReplayStore openReplayStore() {
+    if (store == null) return null;
+    try {
+      return store.openReplayStore(REPLAY_QUOTA);
+    } catch (RuntimeException e) {
+      diagnostics.message("Offline collections could not be loaded; replay disabled ("
+          + e.getClass().getSimpleName() + ").", true);
+      return null;
+    }
   }
 
   public ProjectStore store() {
@@ -108,7 +133,7 @@ public final class Workspace implements AutoCloseable {
                       Configuration.SCHEMA_VERSION, false, false, java.util.List.of()));
               diagnostics.message(
                   "Saved configuration could not be loaded; engine disabled. Existing data retained"
-                      + " until an explicit save.",
+                      + " until an explicit save. " + configurationError(e),
                   true);
             }
           if (store != null)
@@ -127,9 +152,12 @@ public final class Workspace implements AutoCloseable {
             } catch (RuntimeException e) {
               diagnostics.message("Saved workspaces could not be loaded.", true);
             }
+          if (closed.get()) return;
+          if (replayer.store() == null) replayer.attachStore(openReplayStore());
+          if (closed.get()) return;
           if (store != null)
             try {
-              replayer.update(store.loadReplay());
+              replayer.update(startupReplay == null ? store.loadReplay() : startupReplay);
             } catch (RuntimeException e) {
               diagnostics.message(
                   "Saved offline settings could not be loaded; replay is off.", true);
@@ -161,6 +189,12 @@ public final class Workspace implements AutoCloseable {
                 api.userInterface().registerContextMenuItemsProvider(new TrafficMenu(this, panel, routes, collections));
               });
         });
+  }
+
+  private static String configurationError(RuntimeException error) {
+    Throwable cause = error;
+    while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+    return "Cause: " + cause.getClass().getSimpleName() + ": " + cause.getMessage();
   }
 
   public void update(Configuration config) {
