@@ -2,17 +2,6 @@
 
 Use JDK 21 and Maven 3.9 or newer. The sole build definition is `pom.xml`.
 
-## Contribution workflow
-
-The upstream repository is `https://github.com/nquangit/ChangeTheWorld`; development
-uses feature branches in the `sanglnuit/ChangeTheWorld` fork. The UI redesign branch
-is `feat/ui-workflow-redesign`. Keep `origin` pointing at the fork and `upstream`
-pointing at the original repository.
-
-When the user explicitly requests release, prepare a pull request from the feature
-branch to upstream for maintainer review and merge. Do not create a PR, merge, push
-a version tag or publish a GitHub release before that request.
-
 ## Build and test
 
 ```sh
@@ -27,6 +16,8 @@ The final installable artifact is `target/ChangeTheWorld-0.5.6.jar`. Maven Shade
 Keep core matching/content independent of Swing. Compile regex at configuration activation; publish whole immutable snapshots. Keep file reads bounded, a general HttpHandler with strict Proxy tool filtering, single-owner request decisions, upstream fail-open behavior and immediate local-error/no-upstream-fallback behavior. Application disk I/O belongs on HTTP callback/background I/O threads, never Swing's EDT. Use the native Montoya response editor for raw response editing. Do not add a legacy Burp API or local mock server.
 
 Mockito is loaded explicitly as a **test JVM Java agent** through Surefire, avoiding self-attachment restrictions on JDK 21. It is not part of the extension. UI tests mock native editors and run their Swing operations on the EDT. File unreadability tests skip only if POSIX permissions are unavailable or the host user can bypass them; report any such skip.
+
+Router core and handler tests are separate top-level classes so Surefire's XML suite totals match the testcase counts. The previous nested class produced 29 testcase entries under a suite whose `tests` attribute was zero, causing XML-total aggregators to undercount by 29. Use the console result together with the XML testcase totals when comparing runs; headless runs also skip display-dependent checks.
 
 Build artifacts, caches, IDE data and runtime logs are ignored. Do not commit captured HTTP traffic or local rule backups. Commits are unsigned through repository-local `commit.gpgsign=false`, as requested. The starter commit preserves the original Gradle files; do not reintroduce a second active build.
 

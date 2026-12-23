@@ -128,7 +128,9 @@ final class ProxyImportPanel extends JPanel implements AutoCloseable {
     ruleSection.add(help, BorderLayout.SOUTH);
 
     JPanel settings = new JPanel(new BorderLayout(0, 5));
-    settings.add(UiLayout.toolbar(UiLayout.group("Source: Proxy history · original upstream responses"),
+    JLabel source = new JLabel("Source: responses recorded in Proxy history");
+    source.setToolTipText("History can include locally generated or modified responses. Select the desired responses with import rules.");
+    settings.add(UiLayout.toolbar(UiLayout.group("", source),
         UiLayout.group("", scope)), BorderLayout.NORTH);
     settings.add(UiLayout.section("Import rules", ruleSection), BorderLayout.CENTER);
     settings.add(UiLayout.toolbar(UiLayout.group("Repeated requests", policy),

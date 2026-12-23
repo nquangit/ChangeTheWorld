@@ -2,6 +2,8 @@
 
 ## 0.5.6 — 2026-12-21
 
+- Fixed Proxy import into a fresh project, preserved capture order for replay-equivalent requests, and made recording timestamps strictly increasing across fast writes and reloads. Regex budgets now start after value loading, and timeout counts are shown separately.
+- Clarified that Proxy history can contain locally generated or modified responses. Split Router handler tests into a top-level class so Surefire XML totals match the actual testcase count.
 - Added explicit Apply rules, Start importing and Cancel actions to the Proxy history import dialog. The dialog stays open with live scan/import progress and final or cancelled counts; cancellation preserves completed imports and refreshes the replay index. Progress timers stop on completion, error, close and unload.
 - Added project-local Proxy history import rules for request/response metadata, headers and bodies, AND/OR and NOT conditions, presets and Target scope filtering.
 - Added an editable import preview with explicit repeated-request selection (prefer 2xx with body, newest/oldest match, or manual), capture-time ordering, protected existing recordings and a pre-import snapshot. Filters are applied before choosing a repeated response.
