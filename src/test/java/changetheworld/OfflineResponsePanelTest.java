@@ -7,6 +7,7 @@ import burp.api.montoya.MontoyaApi;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.zip.GZIPOutputStream;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -61,6 +62,28 @@ class OfflineResponsePanelTest {
         + "\r\n"));
     assertFalse(wire.contains("Content-Encoding"));
     assertFalse(wire.contains("ETag"));
+  }
+
+  @Test
+  void largeGzipIsReadOnlyButShownDecoded() throws IOException {
+    byte[] head = ("HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Encoding: gzip\r\n"
+        + "ETag: kept\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1);
+    String script = "var marker = 1;\n".repeat(80_000);
+    var raw = new ByteArrayOutputStream();
+    raw.write(head);
+    try (var gzip = new GZIPOutputStream(raw)) {
+      gzip.write(script.getBytes(StandardCharsets.UTF_8));
+    }
+    var display = OfflineResponsePanel.display(raw.toByteArray(), "GET");
+    assertFalse(display.editable());
+    assertTrue(display.note().contains("exceeds 1 MiB"));
+    assertEquals("HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nETag: kept\r\nContent-Length: "
+        + script.length() + "\r\n\r\n" + script,
+        new String(OfflineResponsePanel.decodedView(raw.toByteArray(), "GET"), StandardCharsets.UTF_8));
+
+    byte[] broken = Arrays.copyOf(head, head.length + 3);
+    assertSame(broken, OfflineResponsePanel.decodedView(broken, "GET"));
+    assertSame(head, OfflineResponsePanel.decodedView(head, "HEAD"));
   }
 
   @Test

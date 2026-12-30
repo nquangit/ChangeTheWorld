@@ -121,13 +121,7 @@ final class OfflineResponsePanel extends JPanel {
           work.onEdt(() -> finishPreview(next, null, null, "Response data is unavailable."));
         } else {
           Display loaded = display(raw, next.exchange().method());
-          // Present searchable plain text for encodings we can decode. Keep the stored bytes unchanged.
-          HttpResponse stored = nativeResponse(raw);
-          String encoding = stored.headerValue("Content-Encoding");
-          HttpResponse nativeResponse = loaded.editable()
-              && !"HEAD".equalsIgnoreCase(next.exchange().method())
-              && encoding != null && !encoding.isBlank() && !encoding.strip().equalsIgnoreCase("identity")
-              ? nativeResponse(serialize(loaded.text(), next.exchange().method(), false)) : stored;
+          HttpResponse nativeResponse = nativeResponse(decodedView(raw, next.exchange().method()));
           work.onEdt(() -> finishPreview(next, nativeResponse, loaded, null));
         }
       } catch (RuntimeException e) {
@@ -305,6 +299,35 @@ final class OfflineResponsePanel extends JPanel {
     query.selectAll();
   }
 
+  /** A searchable copy with gzip/deflate removed, or the stored bytes when they cannot be decoded. */
+  static byte[] decodedView(byte[] raw, String method) {
+    if (method.equalsIgnoreCase("HEAD")) return raw;
+    byte[] plain = Replayer.normalize(raw);
+    String wire = new String(plain, 0, Math.min(plain.length, (64 << 10) + 4),
+        StandardCharsets.ISO_8859_1);
+    int boundary = wire.indexOf("\r\n\r\n");
+    if (boundary < 0 || boundary + 4 == plain.length) return raw;
+    StringBuilder head = new StringBuilder();
+    String encoding = "";
+    for (String line : wire.substring(0, boundary).split("\r\n")) {
+      String lower = line.toLowerCase(Locale.ROOT);
+      if (lower.startsWith("transfer-encoding:")) return raw;
+      if (lower.startsWith("content-encoding:")) encoding = line.substring(line.indexOf(':') + 1).trim();
+      else if (!lower.startsWith("content-length:")) head.append(line).append("\r\n");
+    }
+    if (encoding.isEmpty() || encoding.equalsIgnoreCase("identity")) return raw;
+    try {
+      byte[] body = BodyDecoder.decode(Arrays.copyOfRange(plain, boundary + 4, plain.length), encoding);
+      byte[] prefix = head.append("Content-Length: ").append(body.length).append("\r\n\r\n")
+          .toString().getBytes(StandardCharsets.ISO_8859_1);
+      byte[] view = Arrays.copyOf(prefix, prefix.length + body.length);
+      System.arraycopy(body, 0, view, prefix.length, body.length);
+      return view;
+    } catch (IOException e) {
+      return raw;
+    }
+  }
+
   static Display display(byte[] raw, String method) {
     boolean headRequest = method.equalsIgnoreCase("HEAD");
     byte[] plain = Replayer.normalize(raw);
@@ -337,7 +360,9 @@ final class OfflineResponsePanel extends JPanel {
       return new Display(head, false, "Response body exceeds 1 MiB. Body editing is disabled.");
     try {
       byte[] bytes = bodyStart == plain.length ? new byte[0]
-          : BodyDecoder.decode(Arrays.copyOfRange(plain, bodyStart, plain.length), encoding, MAX_INLINE_BYTES);
+          : BodyDecoder.decode(Arrays.copyOfRange(plain, bodyStart, plain.length), encoding);
+      if (bytes.length > MAX_INLINE_BYTES)
+        return new Display(head, false, "Response body exceeds 1 MiB. Body editing is disabled.");
       String body = RequestTransform.decode(bytes);
       if (body == null || (bytes.length > 0 && !isUtf8Text(media))
           || body.chars().anyMatch(c -> c < 32 && c != '\r' && c != '\n' && c != '\t'))
@@ -380,10 +405,6 @@ final class OfflineResponsePanel extends JPanel {
   }
 
   static byte[] serialize(String text, String method) {
-    return serialize(text, method, true);
-  }
-
-  private static byte[] serialize(String text, String method, boolean dropValidators) {
     boolean headRequest = method.equalsIgnoreCase("HEAD");
     Content.Response parsed = Content.parseRaw(text, headRequest);
     byte[] body = parsed.body();
@@ -395,7 +416,7 @@ final class OfflineResponsePanel extends JPanel {
       if (body.length > 0 && lower.equals("content-type") && !isUtf8Text(h.value()))
         throw new IllegalArgumentException("Inline editing requires a UTF-8 text Content-Type.");
       if ((!FRAMING.contains(lower) || headRequest && lower.equals("content-encoding"))
-          && (!dropValidators || headRequest || !VALIDATORS.contains(lower)))
+          && (headRequest || !VALIDATORS.contains(lower)))
         head.append(h.name()).append(": ").append(h.value()).append("\r\n");
       if (headRequest && lower.equals("content-length")) {
         if (representationLength != null || !h.value().matches("[0-9]+"))
