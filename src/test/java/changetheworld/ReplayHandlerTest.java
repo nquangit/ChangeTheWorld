@@ -100,6 +100,19 @@ class ReplayHandlerTest {
   }
 
   @Test
+  void hybridRequestRulesCanRejectBeforeCopyingTheBody() {
+    var host = new ProxyImport.Rule(ProxyImport.Field.HOST, "", MatchCondition.Operator.EQUALS,
+        "different.test", false);
+    var capture = new Replayer.Capture("c.sample",
+        new ProxyImport.Filter(List.of(host), false, false, false), true);
+    decide(new Replayer.Fetch(true, capture));
+    clearInvocations(request);
+    handler.handleHttpRequestToBeSent(request);
+    assertEquals(List.of("continue"), calls);
+    verify(request, never()).body();
+  }
+
+  @Test
   void responseTransformsDoNotOverlayAnOfflineRecording() {
     var tweak = new ResponseTransform("Header", true, List.of(),
         List.of(new ResponseTransform.Action(ResponseTransform.Field.HEADER, "X-Scenario",
@@ -136,5 +149,29 @@ class ReplayHandlerTest {
     handler.handleHttpResponseReceived(response);
     handler.handleHttpResponseReceived(response);
     verify(replayer, times(1)).record(any(), any(), any(), any());
+  }
+
+  @Test
+  void hybridStaticFilterRecordsCssButLeavesJsonAndHtmlOut() {
+    var capture = new Replayer.Capture("c.sample", new ProxyImport.Filter(List.of(), false, true, false), true);
+    decide(new Replayer.Fetch(true, capture));
+    HttpResponseReceived response = mock(HttpResponseReceived.class);
+    when(response.messageId()).thenReturn(5);
+    when(response.statusCode()).thenReturn((short) 200);
+    ByteArray body = mock(ByteArray.class);
+    when(body.getBytes()).thenReturn("HTTP/1.1 200 OK\r\n\r\nstyle".getBytes(StandardCharsets.UTF_8));
+    when(response.body()).thenReturn(body);
+    when(response.toByteArray()).thenReturn(body);
+    when(response.headerValue("Content-Type")).thenReturn("application/json", "text/html",
+        "Text/Css; charset=UTF-8");
+
+    for (int i = 0; i < 3; i++) {
+      handler.handleHttpRequestToBeSent(request);
+      handler.handleHttpResponseReceived(response);
+    }
+
+    assertEquals(List.of("continue", "continue", "continue"), calls);
+    verify(response, times(1)).toByteArray();
+    verify(replayer, times(1)).record(any(), any(), any(), any(), eq(capture));
   }
 }

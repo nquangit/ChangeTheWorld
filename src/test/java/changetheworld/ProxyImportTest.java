@@ -93,6 +93,39 @@ class ProxyImportTest {
   }
 
   @Test
+  void staticAssetsUseMimeTypeAndHtmlRequiresOptInEvenWithOrRules() {
+    var css = item(1, 100, "/style?v=1", 200, "body{}");
+    var html = item(2, 200, "/", 200, "<html></html>");
+    var json = item(3, 300, "/api.css", 200, "{}");
+    when(css.originalResponse().headerValue("Content-Type")).thenReturn("Text/Css; charset=UTF-8");
+    when(html.originalResponse().headerValue("Content-Type")).thenReturn("text/html");
+    var status = rule(ProxyImport.Field.RESPONSE_STATUS, "", MatchCondition.Operator.EQUALS, "200", false);
+    var api = api(List.of(css, html, json));
+    var assets = new ProxyImport.Options(List.of(status), true, ProxyImport.Policy.NEWEST,
+        false, false, true, false);
+    var withHtml = new ProxyImport.Options(List.of(status), true, ProxyImport.Policy.NEWEST,
+        false, false, true, true);
+    assertEquals(Set.of(1), ProxyImport.collect(api, assets, List.of(), () -> false).selectedIds());
+    assertEquals(Set.of(1, 2), ProxyImport.collect(api, withHtml, List.of(), () -> false).selectedIds());
+    assertEquals(withHtml, ProxyImport.Options.fromJson(withHtml.toJson()));
+  }
+
+  @Test
+  void recordingPreflightEvaluatesOnlyRequestRulesAndPreservesOrAlternatives() {
+    var host = rule(ProxyImport.Field.HOST, "", MatchCondition.Operator.EQUALS, "assets.test", false);
+    var method = rule(ProxyImport.Field.METHOD, "", MatchCondition.Operator.EQUALS, "POST", false);
+    var status = rule(ProxyImport.Field.RESPONSE_STATUS, "", MatchCondition.Operator.EQUALS, "200", false);
+    var request = CoreTest.request("GET", "api.test", 443, "/data");
+    assertFalse(new ProxyImport.Filter(List.of(host, status), false, false, false).couldRecord(request).matched());
+    assertFalse(new ProxyImport.Filter(List.of(host, method), true, false, false).couldRecord(request).matched());
+    assertTrue(new ProxyImport.Filter(List.of(host, status), true, false, false).couldRecord(request).matched());
+    assertTrue(new ProxyImport.Filter(List.of(), false, true, false).couldRecord(request).matched());
+    assertTrue(ProxyImport.staticAsset("application/font-woff2", false));
+    assertTrue(ProxyImport.staticAsset("application/x-font-ttf", false));
+    assertTrue(ProxyImport.staticAsset("application/wasm", false));
+  }
+
+  @Test
   void supportsEarliestPreferredSuccessfulAndManualSelection() {
     var good = item(1, 100, "/data", 200, "ok");
     var empty = item(2, 200, "/data", 204, "");

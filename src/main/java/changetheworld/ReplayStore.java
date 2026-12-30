@@ -38,6 +38,8 @@ final class ReplayStore {
   private static final Gson GSON = new Gson();
 
   private static final int AUTO_KEEP = 10;
+  private static final int EDIT_KEEP = 5;
+  private static final String BEFORE_EDIT = "Before response edit";
   private static final long MAX_CLOCK_SKEW = 86_400_000L; // one day
 
   private record Coll(String key, PersistedObject obj, Map<String, Replay.Exchange> exchanges) {}
@@ -120,6 +122,37 @@ final class ReplayStore {
     List<String> names = new ArrayList<>(collections.keySet());
     names.sort(String.CASE_INSENSITIVE_ORDER);
     return names;
+  }
+
+  synchronized RecordingFilter recordingFilter(String name) {
+    Coll collection = collections.get(name);
+    return collection == null ? RecordingFilter.defaults()
+        : RecordingFilter.fromJson(collection.obj().getString("hybridRecordingFilter"));
+  }
+
+  synchronized void setRecordingFilter(String name, RecordingFilter filter) {
+    if (filter.equals(RecordingFilter.defaults())) {
+      Coll collection = collections.get(name);
+      if (collection != null) collection.obj().deleteString("hybridRecordingFilter");
+      return;
+    }
+    createIfAbsent(name);
+    get(name).obj().setString("hybridRecordingFilter", filter.toJson());
+  }
+
+  synchronized String recordingId(String name) {
+    Coll collection = collections.get(name);
+    return collection == null ? null : collection.key();
+  }
+
+  synchronized boolean addRecording(String collectionId, Replay.Draft draft) {
+    for (var entry : collections.entrySet()) {
+      if (entry.getValue().key().equals(collectionId)) {
+        add(entry.getKey(), draft);
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Check-and-create under one lock: recording and imports may both create the same name. */
@@ -279,6 +312,31 @@ final class ReplayStore {
         m.port(), m.path(), m.requestBodyHash(), raw, m.recordedAt(), m.source()));
   }
 
+  /** Checks the loaded revision and takes a snapshot before storing an inline edit. */
+  synchronized Replay.Exchange saveEditedResponse(String collection, Replay.Exchange expected,
+      byte[] raw) {
+    Coll c = get(collection);
+    Replay.Exchange current = c.exchanges.get(expected.id());
+    if (current == null || !current.responseHash().equals(expected.responseHash()))
+      throw new IllegalStateException("The recording changed. Cancel and reopen it before saving.");
+    if (raw.length > MAX_RESPONSE) throw new IllegalArgumentException("Response larger than 32 MiB");
+    String hash = sha256(raw);
+    if (current.responseHash().equals(hash)) return current;
+    if (!blobSizes.containsKey(hash) && gzip(raw).length > quota - used)
+      throw new Replay.QuotaExceeded("Offline quota exceeded");
+    Snap backup = takeSnap(c, BEFORE_EDIT, true);
+    Replay.Exchange edited;
+    try {
+      edited = replaceResponse(collection, current.id(), raw);
+    } catch (RuntimeException failure) {
+      try { dropSnap(backup); }
+      catch (RuntimeException rollback) { failure.addSuppressed(rollback); }
+      throw failure;
+    }
+    pruneAutos(c);
+    return edited;
+  }
+
   /** Swaps the stored response of one recording (same id and request), marked "edited". */
   synchronized Replay.Exchange replaceResponse(String collection, String exchangeId, byte[] raw) {
     Coll c = get(collection);
@@ -286,10 +344,21 @@ final class ReplayStore {
     if (old == null) throw new IllegalArgumentException("No exchange " + exchangeId);
     Replay.Exchange e = exchange(old.id(), old.method(), old.scheme(), old.host(), old.port(),
         old.path(), old.requestBodyHash(), raw, nextRecordedAt(), "edited");
-    refs.merge(e.responseHash(), 1, Integer::sum); // before release: the hash may be unchanged
-    release(old.responseHash());
-    c.obj.setString("e." + e.id(), GSON.toJson(e));
+    try {
+      c.obj.setString("e." + e.id(), GSON.toJson(e));
+    } catch (RuntimeException failure) {
+      if (!refs.containsKey(e.responseHash())) {
+        try {
+          long size = blobSizes.get(e.responseHash());
+          dropBlob(e.responseHash());
+          used -= size;
+        } catch (RuntimeException rollback) { failure.addSuppressed(rollback); }
+      }
+      throw failure;
+    }
     c.exchanges.put(e.id(), e);
+    refs.merge(e.responseHash(), 1, Integer::sum);
+    release(old.responseHash());
     return e;
   }
 
@@ -354,10 +423,15 @@ final class ReplayStore {
   }
 
   private void pruneAutos(Coll c) {
+    pruneAutos(c, false, AUTO_KEEP);
+    pruneAutos(c, true, EDIT_KEEP);
+  }
+
+  private void pruneAutos(Coll c, boolean edits, int keep) {
     snaps.values().stream()
-        .filter(s -> s.auto && s.coll.equals(c.key))
+        .filter(s -> s.auto && s.coll.equals(c.key) && s.name.equals(BEFORE_EDIT) == edits)
         .sorted(Comparator.comparingLong(Snap::createdAt).reversed())
-        .skip(AUTO_KEEP)
+        .skip(keep)
         .toList()
         .forEach(this::dropSnap);
   }

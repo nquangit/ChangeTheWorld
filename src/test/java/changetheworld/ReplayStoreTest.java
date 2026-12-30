@@ -94,6 +94,49 @@ class ReplayStoreTest {
   }
 
   @Test
+  void inlineSaveSnapshotsTheOldResponseAndRejectsStaleEdits() {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    store.create("api");
+    Replay.Exchange before = store.add("api", draft("/a", OK));
+    byte[] edited = OfflineResponsePanel.serialize("HTTP/1.1 200 OK\nContent-Type: text/plain\n\nTiếng", "GET");
+
+    Replay.Exchange after = store.saveEditedResponse("api", before, edited);
+    assertEquals(before.id(), after.id());
+    assertArrayEquals(edited, store.response(after.responseHash()));
+    var snapshot = store.snapshots("api").getFirst();
+    assertEquals("Before response edit", snapshot.name());
+    assertEquals(List.of(before), store.snapshotExchanges(snapshot.id()));
+    assertThrows(IllegalStateException.class, () -> store.saveEditedResponse("api", before, edited));
+    assertEquals(1, store.snapshots("api").size());
+
+    store.restore("api", snapshot.id());
+    assertEquals(before.responseHash(), store.exchanges("api").getFirst().responseHash());
+    assertArrayEquals(OK.getBytes(StandardCharsets.UTF_8), store.response(before.responseHash()));
+  }
+
+  @Test
+  void inlineEditsKeepTheirOwnUndoBudgetAndQuotaFailuresTakeNoSnapshot() {
+    ReplayStore store = new ReplayStore(root, 1 << 16);
+    store.create("api");
+    Replay.Exchange exchange = store.add("api", draft("/a", OK));
+    var deletion = store.snapshot("api", "Before delete", true);
+    var importing = store.snapshot("api", "Before import", true);
+    for (int i = 0; i < 12; i++) {
+      byte[] raw = ("HTTP/1.1 200 OK\r\n\r\n" + i).getBytes(StandardCharsets.UTF_8);
+      exchange = store.saveEditedResponse("api", exchange, raw);
+    }
+    var snapshots = store.snapshots("api");
+    assertEquals(7, snapshots.size());
+    assertTrue(snapshots.containsAll(List.of(deletion, importing)));
+    byte[] tooLarge = new byte[1 << 17];
+    new Random(13).nextBytes(tooLarge);
+    Replay.Exchange current = exchange;
+    assertThrows(Replay.QuotaExceeded.class, () -> store.saveEditedResponse("api", current, tooLarge));
+    assertEquals(snapshots, store.snapshots("api"));
+    assertEquals(List.of(current), store.exchanges("api"));
+  }
+
+  @Test
   void sameResponseInTwoCollectionsIsStoredOnce() {
     ReplayStore store = new ReplayStore(root, 1 << 20);
     store.create("one");
