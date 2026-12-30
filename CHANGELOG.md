@@ -7,6 +7,10 @@
 - Body replacements in Router and Mock preserve UTF-8 bytes and use the matching Content-Length. Mock decodes gzip and deflate for text body conditions and replacements. Unreadable bodies fail body conditions including NOT. The no-cache option also applies to Response Match & Replace.
 - Saved Offline Strict mode blocks requests from the selected tools while the replay index loads. It resumes normal replay once the index is ready.
 - Mock configuration saves use schema 4 and read schemas 1–3. Keep a backup before opening the project in an older extension version, which rejects schema 4 rather than interpreting Response Match & Replace as a full override.
+- Added Offline recording filters. Each collection can limit what Hybrid saves by host, path, method, status or Content-Type. **Record new hosts that match the filter** also records hosts that are not in the collection yet; it is off by default and needs a filter. **Record misses** now sits next to Hybrid. Project export and import keep the filters.
+- Added a Static assets preset (CSS, JavaScript, images, fonts and WebAssembly, optionally HTML) to recording filters and Proxy history import.
+- Selecting an Offline recording opens its response in Burp's editor below the table, with Find, Edit, Save and Cancel. UTF-8 text up to 1 MiB can be edited, and gzip/deflate bodies are decoded for viewing up to 16 MiB. Each save takes a snapshot first; the last five are kept separately, so they do not push out the snapshots taken before a delete or import.
+- Requests kept only for Offline recording, in Record or Hybrid mode, are limited to 128 pending entries and 16 MiB so they cannot crowd out Mock. Beyond that the response is not recorded and Diagnostics reports it. Regex timeouts in recording filters are reported there too.
 
 ## 0.5.6 — 2026-12-23
 
